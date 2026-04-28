@@ -1,0 +1,11 @@
+.next
+uploads
+node_modules
+dist
+coverage
+.env
+.env.local
+packages/db/prisma/.env
+.DS_Store
+*.log
+*.tsbuildinfo

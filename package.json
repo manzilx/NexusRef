@@ -1,0 +1,21 @@
+{
+  "name": "nexusref",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "dev": "pnpm --filter @nexusref/web dev",
+    "build": "pnpm --filter @nexusref/web build",
+    "typecheck": "pnpm -r typecheck",
+    "db:generate": "pnpm --filter @nexusref/db exec prisma generate",
+    "db:push": "dotenv -e .env -- pnpm --filter @nexusref/db exec prisma db push",
+    "db:migrate": "dotenv -e .env -- pnpm --filter @nexusref/db exec prisma migrate dev",
+    "db:seed": "dotenv -e .env -- pnpm --filter @nexusref/db exec prisma db seed",
+    "db:studio": "dotenv -e .env -- pnpm --filter @nexusref/db exec prisma studio",
+    "smoke:db": "node scripts/smoke-db.mjs"
+  },
+  "devDependencies": {
+    "dotenv-cli": "^8.0.0",
+    "typescript": "^5.8.3"
+  }
+}
