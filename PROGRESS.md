@@ -19,7 +19,7 @@ This document tracks what exists in the repository today against the roadmap in 
 
 | Checklist item (from plan) | Status | Primary locations |
 |----------------------------|--------|-------------------|
-| **Auth + multi-tenancy** | **Partial** — tenant-scoped model, folder permissions, acting user via session cookie and APIs; **not** full IdP (e.g. Entra ID) or production auth hardening | [`packages/domain/src/index.ts`](./packages/domain/src/index.ts), [`packages/db/prisma/schema.prisma`](./packages/db/prisma/schema.prisma), [`apps/web/lib/session.ts`](./apps/web/lib/session.ts), [`apps/web/app/api/session/route.ts`](./apps/web/app/api/session/route.ts), [`apps/web/lib/workspace-store.ts`](./apps/web/lib/workspace-store.ts), [`apps/web/components/app-shell.tsx`](./apps/web/components/app-shell.tsx) |
+| **Auth + multi-tenancy** | **Partial** — tenant-scoped model, folder permissions, acting user via session cookie and APIs, Microsoft Entra ID route foundation; **not** fully mapped from signed-in Microsoft users yet | [`packages/domain/src/index.ts`](./packages/domain/src/index.ts), [`packages/db/prisma/schema.prisma`](./packages/db/prisma/schema.prisma), [`apps/web/lib/session.ts`](./apps/web/lib/session.ts), [`apps/web/lib/auth-options.ts`](./apps/web/lib/auth-options.ts), [`apps/web/app/api/auth/[...nextauth]/route.ts`](./apps/web/app/api/auth/[...nextauth]/route.ts), [`apps/web/app/api/session/route.ts`](./apps/web/app/api/session/route.ts), [`apps/web/lib/workspace-store.ts`](./apps/web/lib/workspace-store.ts), [`apps/web/components/app-shell.tsx`](./apps/web/components/app-shell.tsx) |
 | **Document upload / storage** | **Done** for local disk + metadata in DB; **not** Azure Blob / S3 | [`apps/web/app/api/documents/route.ts`](./apps/web/app/api/documents/route.ts), [`apps/web/app/api/documents/[id]/route.ts`](./apps/web/app/api/documents/[id]/route.ts), [`apps/web/app/api/documents/[id]/file/route.ts`](./apps/web/app/api/documents/[id]/file/route.ts), [`apps/web/lib/uploads.ts`](./apps/web/lib/uploads.ts), [`packages/db/src/mutations.ts`](./packages/db/src/mutations.ts), [`apps/web/components/app-shell.tsx`](./apps/web/components/app-shell.tsx), [`apps/web/app/globals.css`](./apps/web/app/globals.css) |
 | **Outlook import** | **Not started** | — |
 | **Basic communication (email threads)** | **Partial** — in-app threads, composer, drafts; **not** real email transport or Microsoft Graph | [`apps/web/app/api/communications/route.ts`](./apps/web/app/api/communications/route.ts), [`apps/web/app/api/drafts/route.ts`](./apps/web/app/api/drafts/route.ts), [`apps/web/components/app-shell.tsx`](./apps/web/components/app-shell.tsx) |
@@ -39,6 +39,7 @@ These capabilities align more with later phases in the written roadmap but are a
 | Audit trail (persistence + UI) | [`packages/db/prisma/schema.prisma`](./packages/db/prisma/schema.prisma), [`packages/db/src/audit.ts`](./packages/db/src/audit.ts), [`apps/web/lib/audit-log.ts`](./apps/web/lib/audit-log.ts), [`apps/web/app/api/audit/route.ts`](./apps/web/app/api/audit/route.ts), [`packages/domain/src/index.ts`](./packages/domain/src/index.ts), [`apps/web/components/app-shell.tsx`](./apps/web/components/app-shell.tsx) |
 | Security & deploy hygiene | [`apps/web/next.config.ts`](./apps/web/next.config.ts) (response headers), [`apps/web/app/robots.ts`](./apps/web/app/robots.ts), [`apps/web/app/layout.tsx`](./apps/web/app/layout.tsx) (viewport / theme color), [`apps/web/app/api/health/route.ts`](./apps/web/app/api/health/route.ts) |
 | Database-backed smoke QA | [`scripts/smoke-db.mjs`](./scripts/smoke-db.mjs), [`package.json`](./package.json) (`smoke:db`) |
+| Microsoft Entra ID auth foundation | [`apps/web/lib/auth-options.ts`](./apps/web/lib/auth-options.ts), [`apps/web/app/api/auth/[...nextauth]/route.ts`](./apps/web/app/api/auth/[...nextauth]/route.ts), [`apps/web/types/next-auth.d.ts`](./apps/web/types/next-auth.d.ts), [`.env.example`](./.env.example) |
 
 ---
 
@@ -75,6 +76,8 @@ These capabilities align more with later phases in the written roadmap but are a
 | [`apps/web/app/api/workflows/route.ts`](./apps/web/app/api/workflows/route.ts) | Workflow API |
 | [`apps/web/app/api/audit/route.ts`](./apps/web/app/api/audit/route.ts) | Audit list API |
 | [`apps/web/app/api/health/route.ts`](./apps/web/app/api/health/route.ts) | Health API |
+| [`apps/web/app/api/auth/[...nextauth]/route.ts`](./apps/web/app/api/auth/[...nextauth]/route.ts) | Auth.js / NextAuth route for Microsoft Entra ID |
+| [`apps/web/lib/auth-options.ts`](./apps/web/lib/auth-options.ts) | Microsoft Entra ID provider configuration |
 | [`packages/domain/src/index.ts`](./packages/domain/src/index.ts) | Shared domain types, seed snapshot, search, references, audit labels, permissions |
 | [`packages/db/prisma/schema.prisma`](./packages/db/prisma/schema.prisma) | Database schema |
 | [`packages/db/src/client.ts`](./packages/db/src/client.ts) | Prisma client |

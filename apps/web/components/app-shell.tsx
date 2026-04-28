@@ -18,6 +18,7 @@ import {
   Inbox,
   KeyRound,
   Layers3,
+  LogIn,
   Loader2,
   LockKeyhole,
   MessageSquareText,
@@ -850,6 +851,10 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
                 </div>
               ) : null}
             </div>
+            <a className="secondary-action" href="/api/auth/signin/microsoft-entra-id">
+              <LogIn size={17} aria-hidden="true" />
+              Microsoft Login
+            </a>
             <button className="primary-action" onClick={() => setIsComposerOpen(true)} type="button">
               <Send size={17} aria-hidden="true" />
               Compose
