@@ -1305,6 +1305,82 @@ a {
   padding: 10px 12px;
 }
 
+.ai-mode-pill {
+  align-items: center;
+  background: var(--surface-strong);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  display: inline-flex;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 8px;
+  padding: 6px 12px;
+  width: fit-content;
+}
+
+.ai-mode-pill--live {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.ai-entra-note {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.ai-code {
+  background: var(--surface-strong);
+  border-radius: 4px;
+  font-size: 12px;
+  padding: 1px 6px;
+}
+
+.ai-chat-field {
+  display: grid;
+  font-size: 12px;
+  gap: 8px;
+}
+
+.ai-chat-field span {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.ai-chat-field textarea {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 14px;
+  min-height: 72px;
+  padding: 10px 12px;
+  resize: vertical;
+}
+
+.ai-output-header {
+  color: var(--accent-strong);
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.ai-output-body {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .timeline {
   border-top: 1px solid var(--line);
   display: grid;
@@ -1489,7 +1565,7 @@ a {
   font-size: 14px;
   line-height: 1.55;
   margin-top: 16px;
-  max-height: 280px;
+  max-height: 360px;
   overflow: auto;
   padding: 14px 16px;
   white-space: pre-wrap;

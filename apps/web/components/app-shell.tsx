@@ -994,6 +994,7 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
                 projectId={activeProject?.id ?? ""}
                 snapshot={snapshot}
                 tenantId={tenantId}
+                userId={activeUser?.id ?? ""}
               />
             ) : null}
           </section>
@@ -1019,7 +1020,10 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
             </ul>
             <div className="secure-note">
               <LockKeyhole size={18} aria-hidden="true" />
-              <p>AI actions are grounded in tenant-scoped project data and require human approval before sending.</p>
+              <p>
+                AI uses your workspace snapshot only. Optional OpenAI key upgrades answers—no Microsoft Entra ID
+                required for copilot features. Human approval still applies before external send.
+              </p>
             </div>
           </aside>
         </div>
@@ -1183,6 +1187,9 @@ function ComposerPanel({
             <Sparkles size={17} aria-hidden="true" />
             {isGenerating ? "Generating" : "Generate draft"}
           </button>
+          <p className="muted-inline">
+            With <code className="ai-code">OPENAI_API_KEY</code> set, the server can refine letter body paragraphs after the template is built—no Microsoft login required.
+          </p>
           {error ? <p className="composer-error">{error}</p> : null}
           {draft ? (
             <article className="draft-preview">
@@ -2065,14 +2072,21 @@ function AiView({
   onDraftLetter,
   projectId,
   snapshot,
-  tenantId
+  tenantId,
+  userId
 }: {
   onDraftLetter: () => void;
   projectId: string;
   snapshot: WorkspaceSnapshot;
   tenantId: string;
+  userId: string;
 }) {
-  const [output, setOutput] = useState<string | null>(null);
+  const [assistantOutput, setAssistantOutput] = useState<{ title: string; text: string } | null>(null);
+  const [chatInput, setChatInput] = useState("");
+  const [briefBusy, setBriefBusy] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [aiStatus, setAiStatus] = useState<{ mode: string; model: string; hint: string } | null>(null);
+
   const projectCommunications = useMemo(
     () =>
       snapshot.communications.filter(
@@ -2085,28 +2099,174 @@ function AiView({
     [projectId, snapshot.documents, tenantId]
   );
 
+  useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const response = await fetch("/api/ai/status");
+        const data = (await response.json()) as { mode?: string; model?: string; hint?: string };
+
+        if (!cancelled && response.ok && data.mode) {
+          setAiStatus({
+            mode: data.mode,
+            model: data.model ?? "",
+            hint: typeof data.hint === "string" ? data.hint : ""
+          });
+        }
+      } catch {
+        // ignore
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function fetchProjectBrief() {
+    if (!userId || !projectId || !tenantId) {
+      setAssistantOutput({
+        title: "Project brief",
+        text: "Select a business, project, and acting user before requesting a brief."
+      });
+      return;
+    }
+
+    setBriefBusy(true);
+
+    try {
+      const response = await fetch("/api/ai/project-brief", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenantId, projectId, userId })
+      });
+      const data = (await response.json()) as { brief?: string; error?: string; mode?: string };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Brief request failed.");
+      }
+
+      const modeLine = data.mode === "openai" ? "Live model" : "Demo AI";
+      setAssistantOutput({
+        title: `Project brief (${modeLine})`,
+        text: data.brief ?? ""
+      });
+    } catch (caught) {
+      setAssistantOutput({
+        title: "Project brief",
+        text: caught instanceof Error ? caught.message : "Brief request failed."
+      });
+    } finally {
+      setBriefBusy(false);
+    }
+  }
+
+  async function sendChat() {
+    const trimmed = chatInput.trim();
+
+    if (!userId || !projectId || !tenantId) {
+      setAssistantOutput({
+        title: "Assistant",
+        text: "Select a business, project, and acting user before chatting."
+      });
+      return;
+    }
+
+    if (trimmed.length < 2) {
+      setAssistantOutput({ title: "Assistant", text: "Enter a question (at least two characters)." });
+      return;
+    }
+
+    setChatBusy(true);
+
+    try {
+      const response = await fetch("/api/ai/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenantId, projectId, userId, message: trimmed })
+      });
+      const data = (await response.json()) as { reply?: string; error?: string; mode?: string };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Chat request failed.");
+      }
+
+      const modeLine = data.mode === "openai" ? "Live model" : "Demo AI";
+      setAssistantOutput({
+        title: `Assistant (${modeLine})`,
+        text: data.reply ?? ""
+      });
+    } catch (caught) {
+      setAssistantOutput({
+        title: "Assistant",
+        text: caught instanceof Error ? caught.message : "Chat request failed."
+      });
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
   return (
     <div className="panel-stack">
       <div className="panel-heading">
         <Bot size={18} aria-hidden="true" />
         <h2>AI copilot workspace</h2>
       </div>
+
+      {aiStatus ? (
+        <div className={`ai-mode-pill${aiStatus.mode === "openai" ? " ai-mode-pill--live" : ""}`}>
+          <Sparkles size={16} aria-hidden="true" />
+          <span>
+            {aiStatus.mode === "openai" ? `Live model · ${aiStatus.model}` : "Demo AI (no API key)"}
+          </span>
+        </div>
+      ) : null}
+
+      <p className="ai-entra-note">
+        Microsoft Entra ID is optional here: copilot and drafts work offline or with{" "}
+        <code className="ai-code">OPENAI_API_KEY</code>. Use Entra later for sign-in and Outlook import.
+      </p>
+
       <div className="copilot-prompt">
         <Sparkles size={20} aria-hidden="true" />
-        <p>Draft a professional client update using the latest approved document, unresolved thread risks, and the next generated reference.</p>
+        <p>
+          Ask questions about this project&apos;s threads, documents, and approvals—or generate a structured brief.
+          Letter drafts from the composer can optionally be refined by your configured model.
+        </p>
       </div>
+
+      <label className="ai-chat-field">
+        <span>Ask the assistant</span>
+        <textarea
+          onChange={(event) => setChatInput(event.target.value)}
+          placeholder="e.g. What should we prioritize this week? Any blocked approvals?"
+          rows={3}
+          value={chatInput}
+        />
+      </label>
+
       <div className="ai-actions">
+        <button disabled={chatBusy || briefBusy} onClick={() => void sendChat()} type="button">
+          {chatBusy ? "Thinking" : "Send question"}
+        </button>
+        <button disabled={briefBusy || chatBusy} onClick={() => void fetchProjectBrief()} type="button">
+          {briefBusy ? "Generating" : "Project brief"}
+        </button>
         <button
           onClick={() => {
             const bullets = summarizeWorkspace(snapshot);
             const threadLines = projectCommunications
               .slice(0, 5)
               .map((item) => `• [${item.kind}] ${item.subject}${item.reference ? ` (${item.reference})` : ""}`);
-            setOutput([...bullets, "", "Recent threads:", ...threadLines].join("\n"));
+            setAssistantOutput({
+              title: "Quick pulse (client)",
+              text: [...bullets.map((b) => `• ${b}`), "", "Recent threads:", ...threadLines].join("\n")
+            });
           }}
           type="button"
         >
-          Summarize workspace
+          Quick pulse
         </button>
         <button onClick={onDraftLetter} type="button">
           Open letter composer
@@ -2126,22 +2286,28 @@ function AiView({
               ranked.length === 0
                 ? ["No document tags in this project yet."]
                 : ranked.map(([tag, count]) => `• ${tag} (${count} document${count === 1 ? "" : "s"})`);
-            setOutput(["Suggested taxonomy from repository tags:", ...lines].join("\n"));
+            setAssistantOutput({
+              title: "Tag taxonomy (client)",
+              text: ["Suggested taxonomy from repository tags:", ...lines].join("\n")
+            });
           }}
           type="button"
         >
           Classify from tags
         </button>
       </div>
-      {output ? (
+
+      {assistantOutput ? (
         <div className="ai-output" role="status">
-          {output}
+          <div className="ai-output-header">{assistantOutput.title}</div>
+          <pre className="ai-output-body">{assistantOutput.text}</pre>
         </div>
       ) : null}
+
       <div className="timeline">
         <div>
           <Clock3 size={16} aria-hidden="true" />
-          <span>RAG retrieval plan: project documents, communications, audit log, reference register.</span>
+          <span>Retrieval: project threads, documents, workflow tasks—scoped to tenant and acting user.</span>
         </div>
         <div>
           <ShieldCheck size={16} aria-hidden="true" />
