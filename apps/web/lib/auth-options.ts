@@ -15,7 +15,7 @@ export const authOptions: NextAuthOptions = {
       tenantId,
       authorization: {
         params: {
-          scope: "openid profile email offline_access User.Read Mail.Read"
+          scope: "openid profile email offline_access User.Read Mail.Read Mail.Send"
         }
       }
     })

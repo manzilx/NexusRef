@@ -1279,6 +1279,12 @@ function InboxView({
   const [outlookResult, setOutlookResult] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
   const [threadSummaries, setThreadSummaries] = useState<Record<string, string>>({});
   const [summaryBusyId, setSummaryBusyId] = useState<string | null>(null);
+  const [sendTo, setSendTo] = useState("");
+  const [sendCc, setSendCc] = useState("");
+  const [sendSubject, setSendSubject] = useState("");
+  const [sendBody, setSendBody] = useState("");
+  const [outlookSending, setOutlookSending] = useState(false);
+  const [sendResult, setSendResult] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
   const emptyThreadsMessage = workspaceQuery.trim()
     ? "No threads match your search. Clear the search box or try another department."
     : "No inbox threads in this project for your current view. Create one above when you have write access.";
@@ -1430,6 +1436,74 @@ function InboxView({
     }
   }
 
+  async function sendViaOutlook(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!userId || !projectId || !tenantId || !folderId) {
+      setSendResult({ kind: "err", message: "Select a business, project, and folder with write access." });
+      return;
+    }
+
+    const toParsed = Array.from(new Set(sendTo.split(/[,;\n]+/).map((part) => part.trim()).filter(Boolean)));
+
+    if (toParsed.length === 0) {
+      setSendResult({ kind: "err", message: "Enter at least one Outlook or Microsoft 365 recipient address." });
+      return;
+    }
+
+    setOutlookSending(true);
+    setSendResult(null);
+
+    try {
+      const ccParsed = Array.from(new Set(sendCc.split(/[,;\n]+/).map((part) => part.trim()).filter(Boolean)));
+
+      const response = await fetch("/api/outlook/send", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          tenantId,
+          projectId,
+          folderId,
+          userId,
+          to: toParsed,
+          ...(ccParsed.length > 0 ? { cc: ccParsed } : {}),
+          subject: sendSubject.trim(),
+          body: sendBody,
+          priority: "Normal"
+        })
+      });
+      const data = (await response.json()) as { error?: string; communication?: { reference?: string } };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Send failed.");
+      }
+
+      onInboxDirty();
+
+      const refLabel = data.communication?.reference;
+
+      setSendResult({
+        kind: "ok",
+        message: refLabel
+          ? `Sent via your Outlook mailbox and exported here (${refLabel}).`
+          : "Sent via your Outlook mailbox and exported to this folder."
+      });
+      setSendTo("");
+      setSendCc("");
+      setSendSubject("");
+      setSendBody("");
+    } catch (caught) {
+      setSendResult({
+        kind: "err",
+        message: caught instanceof Error ? caught.message : "Send failed."
+      });
+    } finally {
+      setOutlookSending(false);
+    }
+  }
+
   return (
     <div className="panel-stack">
       <div className="panel-heading">
@@ -1497,7 +1571,7 @@ function InboxView({
               value={participants}
             />
           </label>
-          <button className="primary-action inbox-new-thread-submit" disabled={submitting} type="submit">
+          <button className="primary-action inbox-new-thread-submit" disabled={submitting || outlookImporting || outlookSending} type="submit">
             {submitting ? "Creating" : "Create thread"}
           </button>
           {formError ? <p className="composer-error">{formError}</p> : null}
@@ -1505,7 +1579,7 @@ function InboxView({
         <div className="inbox-outlook-import">
           <button
             className="secondary-action"
-            disabled={outlookImporting || submitting}
+            disabled={outlookImporting || submitting || outlookSending}
             onClick={() => void importFromOutlook()}
             type="button"
           >
@@ -1521,6 +1595,54 @@ function InboxView({
             </p>
           ) : null}
         </div>
+        <form className="inbox-outlook-send" onSubmit={(event) => void sendViaOutlook(event)}>
+          <div className="inbox-new-thread-heading">
+            <Send size={17} aria-hidden="true" />
+            <span>Send to Outlook / Microsoft 365 · export to this folder</span>
+          </div>
+          <p className="muted-inline">
+            Sends through your signed-in mailbox (delegated Mail.Send). Recipients appear in Outlook; NexusRef saves the same thread in the folder chosen above—no separate forwarding rule needed.
+          </p>
+          <label className="inbox-new-thread-field">
+            To (email addresses)
+            <input
+              onChange={(event) => setSendTo(event.target.value)}
+              placeholder="colleague@outlook.com, vendor@fabrikam.com"
+              required
+              value={sendTo}
+            />
+          </label>
+          <label className="inbox-new-thread-field">
+            Cc (optional)
+            <input onChange={(event) => setSendCc(event.target.value)} placeholder="cc@company.com" value={sendCc} />
+          </label>
+          <label className="inbox-new-thread-field">
+            Subject
+            <input
+              minLength={2}
+              onChange={(event) => setSendSubject(event.target.value)}
+              required
+              value={sendSubject}
+            />
+          </label>
+          <label className="inbox-new-thread-field">
+            Message body
+            <textarea
+              onChange={(event) => setSendBody(event.target.value)}
+              required
+              rows={6}
+              value={sendBody}
+            />
+          </label>
+          <button className="primary-action inbox-new-thread-submit" disabled={outlookSending || outlookImporting || submitting} type="submit">
+            {outlookSending ? "Sending…" : "Send & export to folder"}
+          </button>
+          {sendResult ? (
+            <p className={sendResult.kind === "err" ? "composer-error" : "muted-inline"} role={sendResult.kind === "ok" ? "status" : undefined}>
+              {sendResult.message}
+            </p>
+          ) : null}
+        </form>
         </>
       ) : (
         <div className="doc-upload-empty">

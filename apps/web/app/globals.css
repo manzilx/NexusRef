@@ -835,6 +835,17 @@ a {
   justify-self: start;
 }
 
+.inbox-outlook-send {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 16px;
+}
+
 .doc-upload-ai-tags {
   align-items: flex-start;
   color: var(--muted);
