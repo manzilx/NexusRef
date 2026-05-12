@@ -439,6 +439,17 @@ a {
   }
 }
 
+.search-assist-hint {
+  color: var(--accent-strong);
+  flex: 0 1 200px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .search-box input {
   border: 0;
   color: var(--ink);
@@ -789,6 +800,53 @@ a {
 .thread-row span {
   color: var(--muted);
   font-size: 13px;
+}
+
+.thread-row-ai {
+  display: grid;
+  gap: 8px;
+}
+
+.thread-summary-btn {
+  justify-self: start;
+}
+
+.thread-ai-summary {
+  background: var(--surface-strong);
+  border-radius: 8px;
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+  max-height: 200px;
+  overflow: auto;
+  padding: 10px;
+  white-space: pre-wrap;
+}
+
+.inbox-outlook-import {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.inbox-outlook-import .secondary-action {
+  justify-self: start;
+}
+
+.doc-upload-ai-tags {
+  align-items: flex-start;
+  color: var(--muted);
+  display: flex;
+  font-size: 12px;
+  gap: 10px;
+  line-height: 1.35;
+}
+
+.doc-upload-ai-tags input[type="checkbox"] {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
 .inbox-new-thread {

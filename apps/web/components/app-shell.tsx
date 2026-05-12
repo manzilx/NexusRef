@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Copy,
   Clock3,
+  Download,
   FileSearch,
   FileText,
   FolderClosed,
@@ -267,6 +268,7 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [searchRequestPending, setSearchRequestPending] = useState(false);
+  const [searchAssistHint, setSearchAssistHint] = useState<string | null>(null);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [searchResult, setSearchResult] = useState<SearchResult>(() =>
     searchWorkspace(snapshot, { query: "", tenantId, projectId, userId: activeUserId })
@@ -447,37 +449,58 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
     const controller = new AbortController();
     setSearchRequestPending(true);
 
-    const params = new URLSearchParams({
+    const body = JSON.stringify({
       query: debouncedQuery,
-      tenantId
+      tenantId,
+      projectId: activeProject?.id,
+      folderId: folderId === "all" ? undefined : folderId,
+      userId: activeUser?.id,
+      assist: true
     });
 
-    if (activeProject) {
-      params.set("projectId", activeProject.id);
-    }
-
-    if (folderId !== "all") {
-      params.set("folderId", folderId);
-    }
-
-    if (activeUser) {
-      params.set("userId", activeUser.id);
-    }
-
-    fetch(`/api/search?${params.toString()}`, { signal: controller.signal })
+    fetch("/api/ai/search", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body,
+      signal: controller.signal
+    })
       .then((response) => {
         if (!response.ok) {
           throw new Error("Search request failed");
         }
 
-        return response.json() as Promise<SearchResult>;
+        return response.json() as Promise<
+          SearchResult & {
+            searchQueries?: string[];
+            mode?: string;
+            assistEnabled?: boolean;
+          }
+        >;
       })
-      .then(setSearchResult)
+      .then((payload) => {
+        const { searchQueries, mode, assistEnabled, ...rest } = payload;
+
+        setSearchResult(rest);
+
+        const q = debouncedQuery.trim();
+
+        if (!q || !assistEnabled) {
+          setSearchAssistHint(null);
+        } else if (Array.isArray(searchQueries) && searchQueries.length > 1) {
+          const label = mode === "openai" ? "AI-assisted search terms" : "Expanded search terms";
+          setSearchAssistHint(`${label}: ${searchQueries.slice(0, 6).join(" · ")}`);
+        } else {
+          setSearchAssistHint(mode === "openai" ? "AI-assisted search" : null);
+        }
+      })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") {
           return;
         }
 
+        setSearchAssistHint(null);
         setSearchResult(
           searchWorkspace(snapshot, {
             query: debouncedQuery,
@@ -808,6 +831,11 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
               <kbd className="search-shortcut-kbd">{searchShortcutHint}</kbd>
               <kbd className="search-shortcut-kbd">/</kbd>
             </span>
+            {searchAssistHint ? (
+              <span className="search-assist-hint" role="status">
+                {searchAssistHint}
+              </span>
+            ) : null}
           </label>
           <div className="topbar-actions">
             <div className="notification-anchor" ref={notificationAnchorRef}>
@@ -1247,6 +1275,10 @@ function InboxView({
   const [priority, setPriority] = useState<"Normal" | "High" | "Critical">("Normal");
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [outlookImporting, setOutlookImporting] = useState(false);
+  const [outlookResult, setOutlookResult] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
+  const [threadSummaries, setThreadSummaries] = useState<Record<string, string>>({});
+  const [summaryBusyId, setSummaryBusyId] = useState<string | null>(null);
   const emptyThreadsMessage = workspaceQuery.trim()
     ? "No threads match your search. Clear the search box or try another department."
     : "No inbox threads in this project for your current view. Create one above when you have write access.";
@@ -1313,6 +1345,91 @@ function InboxView({
     }
   }
 
+  async function importFromOutlook() {
+    if (!userId || !projectId || !tenantId || !folderId) {
+      setOutlookResult({ kind: "err", message: "Select a business, project, and folder with write access." });
+      return;
+    }
+
+    setOutlookImporting(true);
+    setOutlookResult(null);
+
+    try {
+      const response = await fetch("/api/outlook/import", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          tenantId,
+          projectId,
+          folderId,
+          userId,
+          top: 10
+        })
+      });
+      const data = (await response.json()) as { error?: string; imported?: number; skipped?: number };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Outlook import failed.");
+      }
+
+      onInboxDirty();
+
+      const parts = [`Imported ${data.imported ?? 0} inbox message(s).`];
+
+      if (data.skipped && data.skipped > 0) {
+        parts.push(`${data.skipped} skipped.`);
+      }
+
+      setOutlookResult({ kind: "ok", message: parts.join(" ") });
+    } catch (caught) {
+      setOutlookResult({
+        kind: "err",
+        message: caught instanceof Error ? caught.message : "Outlook import failed."
+      });
+    } finally {
+      setOutlookImporting(false);
+    }
+  }
+
+  async function summarizeThread(item: Communication) {
+    if (!userId || !projectId || !tenantId) {
+      return;
+    }
+
+    setSummaryBusyId(item.id);
+
+    try {
+      const response = await fetch("/api/ai/summarize-thread", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          communicationId: item.id,
+          tenantId,
+          projectId,
+          userId
+        })
+      });
+      const data = (await response.json()) as { summary?: string; error?: string };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not summarize thread.");
+      }
+
+      setThreadSummaries((previous) => ({ ...previous, [item.id]: data.summary ?? "" }));
+    } catch (caught) {
+      setThreadSummaries((previous) => ({
+        ...previous,
+        [item.id]: caught instanceof Error ? caught.message : "Summary failed."
+      }));
+    } finally {
+      setSummaryBusyId(null);
+    }
+  }
+
   return (
     <div className="panel-stack">
       <div className="panel-heading">
@@ -1321,7 +1438,8 @@ function InboxView({
       </div>
 
       {writableFolders.length > 0 ? (
-        <form className="inbox-new-thread" onSubmit={(event) => void submitThread(event)}>
+        <>
+          <form className="inbox-new-thread" onSubmit={(event) => void submitThread(event)}>
           <div className="inbox-new-thread-heading">
             <Plus size={17} aria-hidden="true" />
             <span>New thread</span>
@@ -1384,6 +1502,26 @@ function InboxView({
           </button>
           {formError ? <p className="composer-error">{formError}</p> : null}
         </form>
+        <div className="inbox-outlook-import">
+          <button
+            className="secondary-action"
+            disabled={outlookImporting || submitting}
+            onClick={() => void importFromOutlook()}
+            type="button"
+          >
+            <Download size={17} aria-hidden="true" />
+            {outlookImporting ? "Importing…" : "Import from Outlook"}
+          </button>
+          <p className="muted-inline">
+            Requires Microsoft Login (same session) with Mail.Read. Threads use the folder selected above.
+          </p>
+          {outlookResult ? (
+            <p className={outlookResult.kind === "err" ? "composer-error" : "muted-inline"} role={outlookResult.kind === "ok" ? "status" : undefined}>
+              {outlookResult.message}
+            </p>
+          ) : null}
+        </div>
+        </>
       ) : (
         <div className="doc-upload-empty">
           <LockKeyhole size={18} aria-hidden="true" />
@@ -1420,6 +1558,20 @@ function InboxView({
                   <p>{item.preview}</p>
                   <span>{folders.find((folder) => folder.id === item.folderId)?.name ?? "Unassigned"} / {item.participants.join(", ")}</span>
                 </button>
+                <div className="thread-row-ai">
+                  <button
+                    className="secondary-action thread-summary-btn"
+                    disabled={summaryBusyId === item.id}
+                    onClick={() => void summarizeThread(item)}
+                    type="button"
+                  >
+                    <Sparkles size={15} aria-hidden="true" />
+                    {summaryBusyId === item.id ? "Summarizing…" : "AI summary"}
+                  </button>
+                  {threadSummaries[item.id] ? (
+                    <pre className="thread-ai-summary">{threadSummaries[item.id]}</pre>
+                  ) : null}
+                </div>
               </div>
             </article>
           ))
@@ -1456,6 +1608,7 @@ function DocumentsView({
   const [uploadFolderId, setUploadFolderId] = useState(writableFolders[0]?.id ?? "");
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState("");
+  const [aiSuggestTags, setAiSuggestTags] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -1601,7 +1754,9 @@ function DocumentsView({
       formData.set("tags", tags.trim());
     }
 
-    formData.set("file", file);
+    if (aiSuggestTags && !tags.trim()) {
+      formData.set("aiSuggestTags", "true");
+    }
 
     try {
       const response = await fetch("/api/documents", {
@@ -1750,6 +1905,15 @@ function DocumentsView({
               placeholder="comma-separated e.g. vendor, milestone"
               value={tags}
             />
+          </label>
+          <label className="doc-upload-ai-tags">
+            <input
+              checked={aiSuggestTags}
+              disabled={Boolean(tags.trim())}
+              onChange={(event) => setAiSuggestTags(event.target.checked)}
+              type="checkbox"
+            />
+            <span>Suggest tags with AI when tags are empty (demo heuristics, or OPENAI_API_KEY).</span>
           </label>
           <button className="primary-action doc-upload-submit" disabled={uploading} type="submit">
             <Upload size={16} aria-hidden="true" />

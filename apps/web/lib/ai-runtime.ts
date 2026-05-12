@@ -1,5 +1,5 @@
-import type { WorkspaceSnapshot } from "@nexusref/domain";
-import { userBelongsToTenant } from "@nexusref/domain";
+import type { Communication, SearchInput, SearchResult, WorkspaceSnapshot } from "@nexusref/domain";
+import { mergeSearchResults, searchWorkspace, userBelongsToTenant, canReadFolder, getFolderPermissionForUser } from "@nexusref/domain";
 
 export type AiPublicMode = "openai" | "offline";
 
@@ -276,6 +276,270 @@ export function assertAiProjectAccess(
 
   if (!project || project.tenantId !== tenantId) {
     return { ok: false, status: 400, error: "Unknown project for this tenant." };
+  }
+
+  return { ok: true };
+}
+
+const SEARCH_STOPWORDS = new Set([
+  "the",
+  "a",
+  "an",
+  "and",
+  "or",
+  "for",
+  "to",
+  "of",
+  "in",
+  "on",
+  "with",
+  "is",
+  "are",
+  "what",
+  "show",
+  "all",
+  "me",
+  "my",
+  "find",
+  "give",
+  "list",
+  "tell",
+  "about",
+  "this",
+  "that",
+  "please"
+]);
+
+export function expandSearchQueriesOffline(naturalLanguage: string): string[] {
+  const orig = naturalLanguage.trim();
+
+  if (!orig) {
+    return [""];
+  }
+
+  const words = orig
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}_-]+/u)
+    .map((w) => w.trim())
+    .filter((w) => w.length > 1 && !SEARCH_STOPWORDS.has(w));
+
+  const uniq: string[] = [];
+  const seen = new Set<string>();
+
+  const push = (s: string): void => {
+    const t = s.trim();
+
+    if (t.length === 0 || seen.has(t)) {
+      return;
+    }
+
+    seen.add(t);
+    uniq.push(t);
+  };
+
+  push(orig);
+
+  for (const w of words) {
+    push(w);
+
+    if (uniq.length >= 8) {
+      break;
+    }
+  }
+
+  return uniq.slice(0, 8);
+}
+
+export async function expandSearchQueries(naturalLanguage: string): Promise<{ queries: string[]; mode: AiPublicMode }> {
+  const orig = naturalLanguage.trim();
+
+  if (!orig) {
+    return { queries: [""], mode: getAiPublicMode() };
+  }
+
+  if (getAiPublicMode() === "offline") {
+    return { queries: expandSearchQueriesOffline(orig), mode: "offline" };
+  }
+
+  try {
+    const text = await openAiChat([
+      {
+        role: "system",
+        content:
+          'Return ONLY valid JSON: {"q":["keyword or short phrase", "..."]}. The array q must have 3-7 strings useful for substring matching in document titles and communication subjects. No markdown, no explanation.'
+      },
+      {
+        role: "user",
+        content: orig
+      }
+    ]);
+
+    const parsed = JSON.parse(text) as { q?: unknown };
+    const raw = parsed?.q;
+    let list: string[] = [];
+
+    if (Array.isArray(raw)) {
+      list = raw
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map((s) => s.trim())
+        .slice(0, 8);
+    }
+
+    const merged = [...new Set([orig, ...list])].slice(0, 8);
+
+    return { queries: merged.length > 0 ? merged : expandSearchQueriesOffline(orig), mode: "openai" };
+  } catch {
+    return { queries: expandSearchQueriesOffline(orig), mode: "offline" };
+  }
+}
+
+/** Multi-query workspace search: unions hits from expanded keyword strings (Phase 1 NL assist, no vectors). */
+export async function assistedSearchWorkspace(
+  snapshot: WorkspaceSnapshot,
+  input: SearchInput,
+  naturalLanguage: string
+): Promise<{ result: SearchResult; queries: string[]; mode: AiPublicMode }> {
+  const trimmed = naturalLanguage.trim();
+  const { queries, mode } = await expandSearchQueries(trimmed.length > 0 ? trimmed : "");
+  const resolved =
+    trimmed.length === 0
+      ? ([""] as string[])
+      : queries.filter((q) => q.trim().length > 0).length > 0
+        ? queries.filter((q) => q.trim().length > 0)
+        : [trimmed];
+  const limited = resolved.slice(0, 8);
+
+  if (limited.length <= 1) {
+    return {
+      result: searchWorkspace(snapshot, { ...input, query: limited[0] ?? "" }),
+      queries: limited,
+      mode
+    };
+  }
+
+  return {
+    result: mergeSearchResults(...limited.map((q) => searchWorkspace(snapshot, { ...input, query: q }))),
+    queries: limited,
+    mode
+  };
+}
+
+export function offlineSuggestTags(title: string, fileName: string): string[] {
+  const raw = `${title} ${fileName}`.toLowerCase();
+  const parts = raw
+    .split(/[^\p{L}\p{N}_-]+/u)
+    .map((w) => w.trim())
+    .filter((w) => w.length > 1 && !SEARCH_STOPWORDS.has(w))
+    .slice(0, 12);
+
+  const uniq = [...new Set(parts)];
+
+  if (uniq.length === 0) {
+    return ["upload"];
+  }
+
+  return uniq.slice(0, 8);
+}
+
+export async function suggestTagsForUpload(params: {
+  title: string;
+  fileName: string;
+}): Promise<{ tags: string[]; mode: AiPublicMode }> {
+  const title = params.title.trim() || params.fileName;
+
+  if (getAiPublicMode() === "offline") {
+    return { tags: offlineSuggestTags(title, params.fileName), mode: "offline" };
+  }
+
+  try {
+    const text = await openAiChat([
+      {
+        role: "system",
+        content:
+          'Return ONLY valid JSON: {"tags":["lowercase-tag", "..."]}. 4-8 short repository tags (kebab-case or single words), no PII, no file extensions.'
+      },
+      {
+        role: "user",
+        content: `File name: ${params.fileName}\nTitle: ${title}`
+      }
+    ]);
+
+    const parsed = JSON.parse(text) as { tags?: unknown };
+    const raw = parsed?.tags;
+    let list: string[] = [];
+
+    if (Array.isArray(raw)) {
+      list = raw
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map((s) => s.trim().toLowerCase().replace(/\s+/g, "-"))
+        .slice(0, 8);
+    }
+
+    if (list.length === 0) {
+      return { tags: offlineSuggestTags(title, params.fileName), mode: "offline" };
+    }
+
+    return { tags: list, mode: "openai" };
+  } catch {
+    return { tags: offlineSuggestTags(title, params.fileName), mode: "offline" };
+  }
+}
+
+export function offlineThreadSummary(communication: Communication, folderLabel: string): string {
+  return [
+    "Thread summary (demo AI):",
+    `Subject: ${communication.subject}`,
+    `Folder: ${folderLabel}`,
+    `Kind: ${communication.kind} · Priority: ${communication.priority}`,
+    communication.reference ? `Reference: ${communication.reference}` : null,
+    `Participants: ${communication.participants.join(", ")}`,
+    "",
+    "Preview excerpt:",
+    communication.preview.slice(0, 800)
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export async function runThreadSummaryLlm(
+  communication: Communication,
+  folderLabel: string
+): Promise<{ text: string; mode: AiPublicMode }> {
+  if (getAiPublicMode() === "offline") {
+    return { mode: "offline", text: offlineThreadSummary(communication, folderLabel) };
+  }
+
+  const user = `Folder: ${folderLabel}\nSubject: ${communication.subject}\nKind: ${communication.kind}\nPriority: ${communication.priority}\nParticipants: ${communication.participants.join(", ")}\nBody preview:\n${communication.preview}`;
+
+  const text = await openAiChat([
+    {
+      role: "system",
+      content:
+        "Summarize this internal communication thread in under 120 words. Use bullets. Do not invent facts beyond the text. Note any open questions or risks if implied."
+    },
+    { role: "user", content: user }
+  ]);
+
+  return { mode: "openai", text };
+}
+
+export function assertThreadReadAccess(
+  snapshot: WorkspaceSnapshot,
+  communication: Communication,
+  userId: string
+): { ok: true } | { ok: false; status: number; error: string } {
+  if (!userId.trim()) {
+    return { ok: false, status: 400, error: "Acting user is required." };
+  }
+
+  if (!userBelongsToTenant(snapshot, userId, communication.tenantId)) {
+    return { ok: false, status: 403, error: "User cannot access this tenant." };
+  }
+
+  const perm = getFolderPermissionForUser(snapshot, userId, communication.folderId);
+
+  if (!canReadFolder(perm)) {
+    return { ok: false, status: 403, error: "Read access to this thread's folder is required." };
   }
 
   return { ok: true };
