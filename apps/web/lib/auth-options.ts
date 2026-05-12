@@ -15,12 +15,21 @@ export const authOptions: NextAuthOptions = {
       tenantId,
       authorization: {
         params: {
-          scope: "openid profile email offline_access User.Read Mail.Read"
+          scope: "openid profile email offline_access User.Read Mail.Read Mail.Send"
         }
       }
     })
   ],
   callbacks: {
+    async jwt({ token, account }) {
+      if (account?.access_token) {
+        token.accessToken = account.access_token;
+        token.refreshToken = account.refresh_token;
+        token.expiresAt = account.expires_at;
+      }
+
+      return token;
+    },
     async session({ session, token }) {
       if (session.user) {
         session.user.id = token.sub ?? session.user.email ?? "";
