@@ -1176,6 +1176,33 @@ export function searchWorkspace(snapshot: WorkspaceSnapshot, input: SearchInput)
   };
 }
 
+/** Union of hits from multiple substring searches — used for keyword-expanded / NL-assisted search. */
+export function mergeSearchResults(...results: SearchResult[]): SearchResult {
+  const folderMap = new Map<string, DepartmentFolder>();
+  const commMap = new Map<string, Communication>();
+  const docMap = new Map<string, DocumentRecord>();
+
+  for (const r of results) {
+    for (const f of r.folders) {
+      folderMap.set(f.id, f);
+    }
+
+    for (const c of r.communications) {
+      commMap.set(c.id, c);
+    }
+
+    for (const d of r.documents) {
+      docMap.set(d.id, d);
+    }
+  }
+
+  return {
+    folders: [...folderMap.values()],
+    communications: [...commMap.values()],
+    documents: [...docMap.values()]
+  };
+}
+
 export function isReferenceInput(value: unknown): value is ReferenceInput {
   if (!value || typeof value !== "object") {
     return false;

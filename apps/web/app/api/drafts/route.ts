@@ -1,3 +1,4 @@
+import { getConfiguredOpenAiModel, refineLetterDraftBody } from "@/lib/ai-runtime";
 import { recordAuditEvent } from "@/lib/audit-log";
 import { resolveActingUserId } from "@/lib/session";
 import {
@@ -46,7 +47,30 @@ export async function POST(request: Request) {
   const sequence = await allocateNextSequence(tenant.code, project.code, refType, year);
 
   try {
-    const draft = createCommunicationDraft(snapshot, body, { sequence, year, version: 1 });
+    let draft = createCommunicationDraft(snapshot, body, { sequence, year, version: 1 });
+
+    try {
+      const refined = await refineLetterDraftBody({
+        draftBody: draft.body,
+        audience: body.audience,
+        context: body.context,
+        kind: body.kind
+      });
+
+      if (refined && refined.length >= 2) {
+        draft = {
+          ...draft,
+          body: refined,
+          sourceSummary: [
+            ...draft.sourceSummary,
+            `Narrative paragraphs refined with ${getConfiguredOpenAiModel()} (human review still required).`
+          ]
+        };
+      }
+    } catch {
+      // Keep template draft when the model is unavailable or returns unusable output.
+    }
+
     const preview =
       draft.body.length > 2 ? draft.body.slice(0, 3).join(" ").slice(0, 220) : "Draft generated from department context.";
     await appendCommunication(draftRequestToCommunication(body, draft.reference, preview));

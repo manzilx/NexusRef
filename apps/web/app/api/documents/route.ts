@@ -1,4 +1,5 @@
 import { recordAuditEvent } from "@/lib/audit-log";
+import { suggestTagsForUpload } from "@/lib/ai-runtime";
 import { resolveActingUserId } from "@/lib/session";
 import {
   allocateNextSequence,
@@ -30,6 +31,7 @@ export async function POST(request: Request) {
   const userId = formUserId || (await resolveActingUserId(request));
   const titleRaw = String(formData.get("title") ?? "").trim();
   const tagsRaw = String(formData.get("tags") ?? "").trim();
+  const aiSuggestTags = String(formData.get("aiSuggestTags") ?? "").toLowerCase() === "true";
   const file = formData.get("file");
 
   if (!tenantId || !projectId || !folderId || !userId) {
@@ -75,12 +77,20 @@ export async function POST(request: Request) {
   });
 
   const title = titleRaw || file.name || "Uploaded document";
-  const tags = tagsRaw
-    ? tagsRaw
-        .split(",")
-        .map((tag) => tag.trim())
-        .filter(Boolean)
-    : ["upload"];
+
+  let tags: string[];
+
+  if (tagsRaw) {
+    tags = tagsRaw
+      .split(",")
+      .map((tag) => tag.trim())
+      .filter(Boolean);
+  } else if (aiSuggestTags) {
+    const suggested = await suggestTagsForUpload({ title, fileName: file.name });
+    tags = suggested.tags.length ? suggested.tags : ["upload"];
+  } else {
+    tags = ["upload"];
+  }
 
   const now = new Date().toISOString();
 
@@ -116,7 +126,12 @@ export async function POST(request: Request) {
     action: "document.uploaded",
     entityType: "document",
     entityId: document.id,
-    metadata: { title: document.title, reference: document.reference, sizeBytes: document.sizeBytes }
+    metadata: {
+      title: document.title,
+      reference: document.reference,
+      sizeBytes: document.sizeBytes,
+      ...(aiSuggestTags ? { aiSuggestedTags: true } : {})
+    }
   });
 
   return Response.json({ document });
