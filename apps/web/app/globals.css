@@ -837,6 +837,16 @@ a {
   justify-self: start;
 }
 
+.inbox-outlook-import {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.inbox-outlook-import .secondary-action {
+  justify-self: start;
+}
+
 .doc-upload-panel {
   background: var(--surface);
   border: 1px solid var(--line);

@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Copy,
   Clock3,
+  Download,
   FileSearch,
   FileText,
   FolderClosed,
@@ -1240,6 +1241,8 @@ function InboxView({
   const [priority, setPriority] = useState<"Normal" | "High" | "Critical">("Normal");
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [outlookImporting, setOutlookImporting] = useState(false);
+  const [outlookResult, setOutlookResult] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
   const emptyThreadsMessage = workspaceQuery.trim()
     ? "No threads match your search. Clear the search box or try another department."
     : "No inbox threads in this project for your current view. Create one above when you have write access.";
@@ -1306,6 +1309,54 @@ function InboxView({
     }
   }
 
+  async function importFromOutlook() {
+    if (!userId || !projectId || !tenantId || !folderId) {
+      setOutlookResult({ kind: "err", message: "Select a business, project, and folder with write access." });
+      return;
+    }
+
+    setOutlookImporting(true);
+    setOutlookResult(null);
+
+    try {
+      const response = await fetch("/api/outlook/import", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          tenantId,
+          projectId,
+          folderId,
+          userId,
+          top: 10
+        })
+      });
+      const data = (await response.json()) as { error?: string; imported?: number; skipped?: number };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Outlook import failed.");
+      }
+
+      onInboxDirty();
+
+      const parts = [`Imported ${data.imported ?? 0} thread(s) from Outlook.`];
+
+      if (data.skipped && data.skipped > 0) {
+        parts.push(`${data.skipped} could not be imported.`);
+      }
+
+      setOutlookResult({ kind: "ok", message: parts.join(" ") });
+    } catch (caught) {
+      setOutlookResult({
+        kind: "err",
+        message: caught instanceof Error ? caught.message : "Outlook import failed."
+      });
+    } finally {
+      setOutlookImporting(false);
+    }
+  }
+
   return (
     <div className="panel-stack">
       <div className="panel-heading">
@@ -1314,6 +1365,7 @@ function InboxView({
       </div>
 
       {writableFolders.length > 0 ? (
+        <>
         <form className="inbox-new-thread" onSubmit={(event) => void submitThread(event)}>
           <div className="inbox-new-thread-heading">
             <Plus size={17} aria-hidden="true" />
@@ -1377,6 +1429,29 @@ function InboxView({
           </button>
           {formError ? <p className="composer-error">{formError}</p> : null}
         </form>
+        <div className="inbox-outlook-import">
+          <button
+            className="secondary-action"
+            disabled={outlookImporting || submitting}
+            onClick={() => void importFromOutlook()}
+            type="button"
+          >
+            <Download size={17} aria-hidden="true" />
+            {outlookImporting ? "Importing from Outlook" : "Import from Outlook"}
+          </button>
+          <p className="muted-inline">
+            Uses Microsoft Graph (Mail.Read). Sign in with Microsoft Login first; threads land in the folder selected above.
+          </p>
+          {outlookResult ? (
+            <p
+              className={outlookResult.kind === "err" ? "composer-error" : "muted-inline"}
+              role={outlookResult.kind === "ok" ? "status" : undefined}
+            >
+              {outlookResult.message}
+            </p>
+          ) : null}
+        </div>
+        </>
       ) : (
         <div className="doc-upload-empty">
           <LockKeyhole size={18} aria-hidden="true" />
