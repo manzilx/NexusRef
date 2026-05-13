@@ -22,6 +22,15 @@ function assert(condition, message) {
 async function main() {
   const health = await request("/api/health");
   assert(health.database === "up", `Expected database to be up, received ${JSON.stringify(health)}`);
+  assert(health.ok === true, `Expected ok, received ${JSON.stringify(health)}`);
+  assert(
+    health.auth && typeof health.auth.microsoftGraphCapable === "boolean",
+    `Expected health.auth from /api/health, received ${JSON.stringify(health)}`
+  );
+  assert(
+    typeof health.readiness?.nextAuthSecret === "boolean",
+    `Expected health.readiness.nextAuthSecret, received ${JSON.stringify(health)}`
+  );
 
   const session = await request("/api/session", {
     method: "POST",

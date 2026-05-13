@@ -439,6 +439,17 @@ a {
   }
 }
 
+.search-assist-hint {
+  color: var(--accent-strong);
+  flex: 0 1 200px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .search-box input {
   border: 0;
   color: var(--ink);
@@ -789,6 +800,99 @@ a {
 .thread-row span {
   color: var(--muted);
   font-size: 13px;
+}
+
+.thread-row-ai {
+  display: grid;
+  gap: 8px;
+}
+
+.thread-summary-btn {
+  justify-self: start;
+}
+
+.thread-ai-summary {
+  background: var(--surface-strong);
+  border-radius: 8px;
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+  max-height: 200px;
+  overflow: auto;
+  padding: 10px;
+  white-space: pre-wrap;
+}
+
+.inbox-outlook-import {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.inbox-outlook-import .secondary-action {
+  justify-self: start;
+}
+
+.inbox-outlook-import-rows {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.inbox-outlook-delta {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.inbox-outlook-delta-field {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.inbox-outlook-delta-field span {
+  color: var(--muted);
+}
+
+.inbox-outlook-delta-select {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 200px;
+  padding: 8px 10px;
+}
+
+.inbox-outlook-send {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 16px;
+}
+
+.doc-upload-ai-tags {
+  align-items: flex-start;
+  color: var(--muted);
+  display: flex;
+  font-size: 12px;
+  gap: 10px;
+  line-height: 1.35;
+}
+
+.doc-upload-ai-tags input[type="checkbox"] {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
 .inbox-new-thread {
@@ -1305,6 +1409,82 @@ a {
   padding: 10px 12px;
 }
 
+.ai-mode-pill {
+  align-items: center;
+  background: var(--surface-strong);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  display: inline-flex;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 8px;
+  padding: 6px 12px;
+  width: fit-content;
+}
+
+.ai-mode-pill--live {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.ai-entra-note {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.ai-code {
+  background: var(--surface-strong);
+  border-radius: 4px;
+  font-size: 12px;
+  padding: 1px 6px;
+}
+
+.ai-chat-field {
+  display: grid;
+  font-size: 12px;
+  gap: 8px;
+}
+
+.ai-chat-field span {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.ai-chat-field textarea {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 14px;
+  min-height: 72px;
+  padding: 10px 12px;
+  resize: vertical;
+}
+
+.ai-output-header {
+  color: var(--accent-strong);
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.ai-output-body {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .timeline {
   border-top: 1px solid var(--line);
   display: grid;
@@ -1489,7 +1669,7 @@ a {
   font-size: 14px;
   line-height: 1.55;
   margin-top: 16px;
-  max-height: 280px;
+  max-height: 360px;
   overflow: auto;
   padding: 14px 16px;
   white-space: pre-wrap;
@@ -1606,4 +1786,66 @@ a {
   .document-row .document-row-actions {
     grid-column: 2 / -1;
   }
+}
+
+.topbar-auth-stub {
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 12px;
+}
+
+.inbox-outlook-disabled {
+  background: var(--surface-strong);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 18px;
+  padding: 14px 16px;
+}
+
+.error-boundary-root {
+  align-items: center;
+  background: var(--surface-strong, #f4f4f5);
+  color: #18181b;
+  display: flex;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 24px;
+}
+
+.error-boundary-card {
+  background: #fff;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
+  max-width: 420px;
+  padding: 24px;
+}
+
+.error-boundary-card h1 {
+  font-size: 1.25rem;
+  margin: 0 0 8px;
+}
+
+.error-boundary-detail {
+  color: #52525b;
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 0 0 16px;
+}
+
+.error-boundary-retry {
+  background: #115e59;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  cursor: pointer;
+  font-weight: 600;
+  padding: 10px 16px;
+}
+
+.error-boundary-retry:hover {
+  filter: brightness(1.05);
 }

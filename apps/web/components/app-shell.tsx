@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Copy,
   Clock3,
+  Download,
   FileSearch,
   FileText,
   FolderClosed,
@@ -25,6 +26,7 @@ import {
   PanelLeft,
   Pencil,
   Plus,
+  RefreshCw,
   ScrollText,
   Search,
   Send,
@@ -36,6 +38,7 @@ import {
   Workflow,
   X
 } from "lucide-react";
+import Link from "next/link";
 import {
   useCallback,
   useEffect,
@@ -267,6 +270,7 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [searchRequestPending, setSearchRequestPending] = useState(false);
+  const [searchAssistHint, setSearchAssistHint] = useState<string | null>(null);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [searchResult, setSearchResult] = useState<SearchResult>(() =>
     searchWorkspace(snapshot, { query: "", tenantId, projectId, userId: activeUserId })
@@ -280,6 +284,12 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
   const searchInputRef = useRef<HTMLInputElement>(null);
   const notificationAnchorRef = useRef<HTMLDivElement>(null);
   const [searchShortcutHint, setSearchShortcutHint] = useState("⌘K");
+  const [authReadiness, setAuthReadiness] = useState<{
+    entraConfigured: boolean;
+    devInsecureAuth: boolean;
+    oauthUiAvailable: boolean;
+    microsoftGraphCapable: boolean;
+  } | null>(null);
 
   const refreshWorkspace = useCallback(async () => {
     const response = await fetch("/api/workspace");
@@ -295,6 +305,23 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
   useEffect(() => {
     void refreshWorkspace();
   }, [refreshWorkspace]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void fetch("/api/health")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { auth?: { entraConfigured: boolean; devInsecureAuth: boolean; oauthUiAvailable: boolean; microsoftGraphCapable: boolean } } | null) => {
+        if (!cancelled && data?.auth) {
+          setAuthReadiness(data.auth);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (query === "") {
@@ -423,7 +450,12 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
   const activeTenant = snapshot.tenants.find((tenant) => tenant.id === tenantId) ?? snapshot.tenants[0];
   const activeUser = getUserById(snapshot, activeUserId) ?? tenantUsers[0];
   const activeProject = projects.find((project) => project.id === projectId) ?? projects[0];
-  const projectFolders = activeProject ? getVisibleFoldersForUser(snapshot, activeProject.id, activeUser?.id) : [];
+  const activeProjectId = activeProject?.id;
+  const projectFolders = useMemo(
+    () =>
+      activeProjectId ? getVisibleFoldersForUser(snapshot, activeProjectId, activeUser?.id) : [],
+    [activeProjectId, activeUser?.id, snapshot]
+  );
   const writableDocumentFolders = useMemo(
     () =>
       projectFolders.filter((folder) =>
@@ -447,37 +479,58 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
     const controller = new AbortController();
     setSearchRequestPending(true);
 
-    const params = new URLSearchParams({
+    const body = JSON.stringify({
       query: debouncedQuery,
-      tenantId
+      tenantId,
+      projectId: activeProject?.id,
+      folderId: folderId === "all" ? undefined : folderId,
+      userId: activeUser?.id,
+      assist: true
     });
 
-    if (activeProject) {
-      params.set("projectId", activeProject.id);
-    }
-
-    if (folderId !== "all") {
-      params.set("folderId", folderId);
-    }
-
-    if (activeUser) {
-      params.set("userId", activeUser.id);
-    }
-
-    fetch(`/api/search?${params.toString()}`, { signal: controller.signal })
+    fetch("/api/ai/search", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body,
+      signal: controller.signal
+    })
       .then((response) => {
         if (!response.ok) {
           throw new Error("Search request failed");
         }
 
-        return response.json() as Promise<SearchResult>;
+        return response.json() as Promise<
+          SearchResult & {
+            searchQueries?: string[];
+            mode?: string;
+            assistEnabled?: boolean;
+          }
+        >;
       })
-      .then(setSearchResult)
+      .then((payload) => {
+        const { searchQueries, mode, assistEnabled, ...rest } = payload;
+
+        setSearchResult(rest);
+
+        const q = debouncedQuery.trim();
+
+        if (!q || !assistEnabled) {
+          setSearchAssistHint(null);
+        } else if (Array.isArray(searchQueries) && searchQueries.length > 1) {
+          const label = mode === "openai" ? "AI-assisted search terms" : "Expanded search terms";
+          setSearchAssistHint(`${label}: ${searchQueries.slice(0, 6).join(" · ")}`);
+        } else {
+          setSearchAssistHint(mode === "openai" ? "AI-assisted search" : null);
+        }
+      })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") {
           return;
         }
 
+        setSearchAssistHint(null);
         setSearchResult(
           searchWorkspace(snapshot, {
             query: debouncedQuery,
@@ -808,6 +861,11 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
               <kbd className="search-shortcut-kbd">{searchShortcutHint}</kbd>
               <kbd className="search-shortcut-kbd">/</kbd>
             </span>
+            {searchAssistHint ? (
+              <span className="search-assist-hint" role="status">
+                {searchAssistHint}
+              </span>
+            ) : null}
           </label>
           <div className="topbar-actions">
             <div className="notification-anchor" ref={notificationAnchorRef}>
@@ -851,10 +909,23 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
                 </div>
               ) : null}
             </div>
-            <a className="secondary-action" href="/api/auth/signin/microsoft-entra-id">
-              <LogIn size={17} aria-hidden="true" />
-              Microsoft Login
-            </a>
+            {authReadiness?.oauthUiAvailable ? (
+              authReadiness.entraConfigured ? (
+                <Link className="secondary-action" href="/api/auth/signin/microsoft-entra-id" prefetch={false}>
+                  <LogIn size={17} aria-hidden="true" />
+                  Microsoft Login
+                </Link>
+              ) : (
+                <Link className="secondary-action" href="/api/auth/signin/dev-insecure" prefetch={false}>
+                  <LogIn size={17} aria-hidden="true" />
+                  Dev sign-in
+                </Link>
+              )
+            ) : (
+              <span className="topbar-auth-stub" title="Add AZURE_AD_CLIENT_ID and AZURE_AD_CLIENT_SECRET, or set AUTH_DEV_INSECURE=true for local dev.">
+                SSO when Entra is ready
+              </span>
+            )}
             <button className="primary-action" onClick={() => setIsComposerOpen(true)} type="button">
               <Send size={17} aria-hidden="true" />
               Compose
@@ -936,6 +1007,7 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
               <InboxView
                 communications={communications}
                 folders={projectFolders}
+                microsoftGraphConfigured={authReadiness?.microsoftGraphCapable ?? false}
                 onInboxDirty={() => void refreshWorkspaceAndAudit()}
                 onThreadSearch={(item) => {
                   setQuery(item.subject.trim() || item.reference || "");
@@ -994,6 +1066,7 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
                 projectId={activeProject?.id ?? ""}
                 snapshot={snapshot}
                 tenantId={tenantId}
+                userId={activeUser?.id ?? ""}
               />
             ) : null}
           </section>
@@ -1019,7 +1092,10 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
             </ul>
             <div className="secure-note">
               <LockKeyhole size={18} aria-hidden="true" />
-              <p>AI actions are grounded in tenant-scoped project data and require human approval before sending.</p>
+              <p>
+                AI uses your workspace snapshot only. Optional OpenAI key upgrades answers—no Microsoft Entra ID
+                required for copilot features. Human approval still applies before external send.
+              </p>
             </div>
           </aside>
         </div>
@@ -1183,6 +1259,9 @@ function ComposerPanel({
             <Sparkles size={17} aria-hidden="true" />
             {isGenerating ? "Generating" : "Generate draft"}
           </button>
+          <p className="muted-inline">
+            With <code className="ai-code">OPENAI_API_KEY</code> set, the server can refine letter body paragraphs after the template is built—no Microsoft login required.
+          </p>
           {error ? <p className="composer-error">{error}</p> : null}
           {draft ? (
             <article className="draft-preview">
@@ -1214,6 +1293,7 @@ function ComposerPanel({
 function InboxView({
   communications,
   folders,
+  microsoftGraphConfigured,
   onInboxDirty,
   onThreadSearch,
   projectId,
@@ -1224,6 +1304,7 @@ function InboxView({
 }: {
   communications: ReturnType<typeof getCommunicationsForProject>;
   folders: ReturnType<typeof getFoldersForProject>;
+  microsoftGraphConfigured: boolean;
   onInboxDirty: () => void;
   onThreadSearch: (item: Communication) => void;
   projectId: string;
@@ -1240,6 +1321,19 @@ function InboxView({
   const [priority, setPriority] = useState<"Normal" | "High" | "Critical">("Normal");
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [outlookImporting, setOutlookImporting] = useState(false);
+  const [outlookResult, setOutlookResult] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
+  const [threadSummaries, setThreadSummaries] = useState<Record<string, string>>({});
+  const [summaryBusyId, setSummaryBusyId] = useState<string | null>(null);
+  const [sendTo, setSendTo] = useState("");
+  const [sendCc, setSendCc] = useState("");
+  const [sendSubject, setSendSubject] = useState("");
+  const [sendBody, setSendBody] = useState("");
+  const [outlookSending, setOutlookSending] = useState(false);
+  const [sendResult, setSendResult] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
+  const [deltaMailboxFolder, setDeltaMailboxFolder] = useState<"inbox" | "sentitems">("inbox");
+  const [deltaSyncing, setDeltaSyncing] = useState(false);
+  const [deltaSyncResult, setDeltaSyncResult] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
   const emptyThreadsMessage = workspaceQuery.trim()
     ? "No threads match your search. Clear the search box or try another department."
     : "No inbox threads in this project for your current view. Create one above when you have write access.";
@@ -1306,6 +1400,236 @@ function InboxView({
     }
   }
 
+  async function importFromOutlook() {
+    if (!userId || !projectId || !tenantId || !folderId) {
+      setOutlookResult({ kind: "err", message: "Select a business, project, and folder with write access." });
+      return;
+    }
+
+    setOutlookImporting(true);
+    setOutlookResult(null);
+
+    try {
+      const response = await fetch("/api/outlook/import", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          tenantId,
+          projectId,
+          folderId,
+          userId,
+          top: 10
+        })
+      });
+      const data = (await response.json()) as {
+        error?: string;
+        imported?: number;
+        skippedDuplicates?: number;
+        skippedFailures?: number;
+      };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Outlook import failed.");
+      }
+
+      onInboxDirty();
+
+      const parts = [`Imported ${data.imported ?? 0} recent inbox message(s).`];
+
+      if ((data.skippedDuplicates ?? 0) > 0) {
+        parts.push(`${data.skippedDuplicates} already in this workspace (deduped).`);
+      }
+
+      if ((data.skippedFailures ?? 0) > 0) {
+        parts.push(`${data.skippedFailures} could not import.`);
+      }
+
+      setOutlookResult({ kind: "ok", message: parts.join(" ") });
+    } catch (caught) {
+      setOutlookResult({
+        kind: "err",
+        message: caught instanceof Error ? caught.message : "Outlook import failed."
+      });
+    } finally {
+      setOutlookImporting(false);
+    }
+  }
+
+  async function syncDeltaFromOutlook() {
+    if (!userId || !projectId || !tenantId || !folderId) {
+      setDeltaSyncResult({
+        kind: "err",
+        message: "Select a business, project, and folder with write access."
+      });
+      return;
+    }
+
+    setDeltaSyncing(true);
+    setDeltaSyncResult(null);
+
+    try {
+      const response = await fetch("/api/outlook/sync-delta", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          tenantId,
+          projectId,
+          folderId,
+          userId,
+          mailboxFolder: deltaMailboxFolder
+        })
+      });
+      const data = (await response.json()) as {
+        error?: string;
+        imported?: number;
+        skippedDuplicates?: number;
+        skippedFailures?: number;
+        pagesFetched?: number;
+      };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Delta sync failed.");
+      }
+
+      onInboxDirty();
+
+      const mailboxLabel =
+        deltaMailboxFolder === "sentitems" ? "Sent Items" : "Inbox";
+
+      const chunks = [`Delta sync (${mailboxLabel}): imported ${data.imported ?? 0} new message(s).`];
+
+      if ((data.skippedDuplicates ?? 0) > 0) {
+        chunks.push(`${data.skippedDuplicates} already tracked.`);
+      }
+
+      if ((data.skippedFailures ?? 0) > 0) {
+        chunks.push(`${data.skippedFailures} skipped after errors.`);
+      }
+
+      if (typeof data.pagesFetched === "number") {
+        chunks.push(`Graph pages fetched: ${data.pagesFetched}.`);
+      }
+
+      setDeltaSyncResult({ kind: "ok", message: chunks.join(" ") });
+    } catch (caught) {
+      setDeltaSyncResult({
+        kind: "err",
+        message: caught instanceof Error ? caught.message : "Delta sync failed."
+      });
+    } finally {
+      setDeltaSyncing(false);
+    }
+  }
+
+  async function summarizeThread(item: Communication) {
+    if (!userId || !projectId || !tenantId) {
+      return;
+    }
+
+    setSummaryBusyId(item.id);
+
+    try {
+      const response = await fetch("/api/ai/summarize-thread", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          communicationId: item.id,
+          tenantId,
+          projectId,
+          userId
+        })
+      });
+      const data = (await response.json()) as { summary?: string; error?: string };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not summarize thread.");
+      }
+
+      setThreadSummaries((previous) => ({ ...previous, [item.id]: data.summary ?? "" }));
+    } catch (caught) {
+      setThreadSummaries((previous) => ({
+        ...previous,
+        [item.id]: caught instanceof Error ? caught.message : "Summary failed."
+      }));
+    } finally {
+      setSummaryBusyId(null);
+    }
+  }
+
+  async function sendViaOutlook(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!userId || !projectId || !tenantId || !folderId) {
+      setSendResult({ kind: "err", message: "Select a business, project, and folder with write access." });
+      return;
+    }
+
+    const toParsed = Array.from(new Set(sendTo.split(/[,;\n]+/).map((part) => part.trim()).filter(Boolean)));
+
+    if (toParsed.length === 0) {
+      setSendResult({ kind: "err", message: "Enter at least one Outlook or Microsoft 365 recipient address." });
+      return;
+    }
+
+    setOutlookSending(true);
+    setSendResult(null);
+
+    try {
+      const ccParsed = Array.from(new Set(sendCc.split(/[,;\n]+/).map((part) => part.trim()).filter(Boolean)));
+
+      const response = await fetch("/api/outlook/send", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          tenantId,
+          projectId,
+          folderId,
+          userId,
+          to: toParsed,
+          ...(ccParsed.length > 0 ? { cc: ccParsed } : {}),
+          subject: sendSubject.trim(),
+          body: sendBody,
+          priority: "Normal"
+        })
+      });
+      const data = (await response.json()) as { error?: string; communication?: { reference?: string } };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Send failed.");
+      }
+
+      onInboxDirty();
+
+      const refLabel = data.communication?.reference;
+
+      setSendResult({
+        kind: "ok",
+        message: refLabel
+          ? `Sent via your Outlook mailbox and exported here (${refLabel}).`
+          : "Sent via your Outlook mailbox and exported to this folder."
+      });
+      setSendTo("");
+      setSendCc("");
+      setSendSubject("");
+      setSendBody("");
+    } catch (caught) {
+      setSendResult({
+        kind: "err",
+        message: caught instanceof Error ? caught.message : "Send failed."
+      });
+    } finally {
+      setOutlookSending(false);
+    }
+  }
+
   return (
     <div className="panel-stack">
       <div className="panel-heading">
@@ -1314,7 +1638,8 @@ function InboxView({
       </div>
 
       {writableFolders.length > 0 ? (
-        <form className="inbox-new-thread" onSubmit={(event) => void submitThread(event)}>
+        <>
+          <form className="inbox-new-thread" onSubmit={(event) => void submitThread(event)}>
           <div className="inbox-new-thread-heading">
             <Plus size={17} aria-hidden="true" />
             <span>New thread</span>
@@ -1372,11 +1697,122 @@ function InboxView({
               value={participants}
             />
           </label>
-          <button className="primary-action inbox-new-thread-submit" disabled={submitting} type="submit">
+          <button className="primary-action inbox-new-thread-submit" disabled={submitting || outlookImporting || outlookSending || deltaSyncing} type="submit">
             {submitting ? "Creating" : "Create thread"}
           </button>
           {formError ? <p className="composer-error">{formError}</p> : null}
         </form>
+        {microsoftGraphConfigured ? (
+          <>
+            <div className="inbox-outlook-import">
+              <div className="inbox-outlook-import-rows">
+                <button
+                  className="secondary-action"
+                  disabled={outlookImporting || submitting || outlookSending || deltaSyncing}
+                  onClick={() => void importFromOutlook()}
+                  type="button"
+                >
+                  <Download size={17} aria-hidden="true" />
+                  {outlookImporting ? "Importing…" : "Import latest inbox"}
+                </button>
+                <div className="inbox-outlook-delta">
+                  <label className="inbox-outlook-delta-field">
+                    <span>Incremental sync mailbox</span>
+                    <select
+                      className="inbox-outlook-delta-select"
+                      onChange={(event) =>
+                        setDeltaMailboxFolder(event.target.value as "inbox" | "sentitems")
+                      }
+                      value={deltaMailboxFolder}
+                    >
+                      <option value="inbox">Inbox (new arrivals)</option>
+                      <option value="sentitems">Sent Items</option>
+                    </select>
+                  </label>
+                  <button
+                    className="secondary-action"
+                    disabled={deltaSyncing || outlookImporting || submitting || outlookSending}
+                    onClick={() => void syncDeltaFromOutlook()}
+                    type="button"
+                  >
+                    <RefreshCw size={17} aria-hidden="true" />
+                    {deltaSyncing ? "Syncing…" : "Delta sync (auto-dedupe)"}
+                  </button>
+                </div>
+              </div>
+              <p className="muted-inline">
+                <strong>Snapshot import:</strong> last few inbox rows.{" "}
+                <strong>Delta sync:</strong> uses Microsoft Graph change tracking plus NexusRef dedupe in Postgres — run again anytime (VP/CEO sent mail → pick Sent Items). Requires Postgres and Microsoft Login + Mail.Read.
+              </p>
+              {outlookResult ? (
+                <p className={outlookResult.kind === "err" ? "composer-error" : "muted-inline"} role={outlookResult.kind === "ok" ? "status" : undefined}>
+                  {outlookResult.message}
+                </p>
+              ) : null}
+              {deltaSyncResult ? (
+                <p className={deltaSyncResult.kind === "err" ? "composer-error" : "muted-inline"} role={deltaSyncResult.kind === "ok" ? "status" : undefined}>
+                  {deltaSyncResult.message}
+                </p>
+              ) : null}
+            </div>
+            <form className="inbox-outlook-send" onSubmit={(event) => void sendViaOutlook(event)}>
+              <div className="inbox-new-thread-heading">
+                <Send size={17} aria-hidden="true" />
+                <span>Send to Outlook / Microsoft 365 · export to this folder</span>
+              </div>
+              <p className="muted-inline">
+                Sends through your signed-in mailbox (delegated Mail.Send). Recipients appear in Outlook; NexusRef saves the same thread in the folder chosen above—no separate forwarding rule needed.
+              </p>
+              <label className="inbox-new-thread-field">
+                To (email addresses)
+                <input
+                  onChange={(event) => setSendTo(event.target.value)}
+                  placeholder="colleague@outlook.com, vendor@fabrikam.com"
+                  required
+                  value={sendTo}
+                />
+              </label>
+              <label className="inbox-new-thread-field">
+                Cc (optional)
+                <input onChange={(event) => setSendCc(event.target.value)} placeholder="cc@company.com" value={sendCc} />
+              </label>
+              <label className="inbox-new-thread-field">
+                Subject
+                <input
+                  minLength={2}
+                  onChange={(event) => setSendSubject(event.target.value)}
+                  required
+                  value={sendSubject}
+                />
+              </label>
+              <label className="inbox-new-thread-field">
+                Message body
+                <textarea
+                  onChange={(event) => setSendBody(event.target.value)}
+                  required
+                  rows={6}
+                  value={sendBody}
+                />
+              </label>
+              <button className="primary-action inbox-new-thread-submit" disabled={outlookSending || outlookImporting || submitting || deltaSyncing} type="submit">
+                {outlookSending ? "Sending…" : "Send & export to folder"}
+              </button>
+              {sendResult ? (
+                <p className={sendResult.kind === "err" ? "composer-error" : "muted-inline"} role={sendResult.kind === "ok" ? "status" : undefined}>
+                  {sendResult.message}
+                </p>
+              ) : null}
+            </form>
+          </>
+        ) : (
+          <div className="inbox-outlook-disabled">
+            <p className="muted-inline">
+              <strong>Outlook send & import</strong> need Microsoft Entra app credentials (<code className="ai-code">AZURE_AD_CLIENT_ID</code> /{" "}
+              <code className="ai-code">AZURE_AD_CLIENT_SECRET</code>) and Microsoft Login. Core inbox, documents, workflows, and AI run without SSO.
+            </p>
+          </div>
+        )}
+        </>
       ) : (
         <div className="doc-upload-empty">
           <LockKeyhole size={18} aria-hidden="true" />
@@ -1413,6 +1849,20 @@ function InboxView({
                   <p>{item.preview}</p>
                   <span>{folders.find((folder) => folder.id === item.folderId)?.name ?? "Unassigned"} / {item.participants.join(", ")}</span>
                 </button>
+                <div className="thread-row-ai">
+                  <button
+                    className="secondary-action thread-summary-btn"
+                    disabled={summaryBusyId === item.id}
+                    onClick={() => void summarizeThread(item)}
+                    type="button"
+                  >
+                    <Sparkles size={15} aria-hidden="true" />
+                    {summaryBusyId === item.id ? "Summarizing…" : "AI summary"}
+                  </button>
+                  {threadSummaries[item.id] ? (
+                    <pre className="thread-ai-summary">{threadSummaries[item.id]}</pre>
+                  ) : null}
+                </div>
               </div>
             </article>
           ))
@@ -1449,6 +1899,7 @@ function DocumentsView({
   const [uploadFolderId, setUploadFolderId] = useState(writableFolders[0]?.id ?? "");
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState("");
+  const [aiSuggestTags, setAiSuggestTags] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -1594,7 +2045,9 @@ function DocumentsView({
       formData.set("tags", tags.trim());
     }
 
-    formData.set("file", file);
+    if (aiSuggestTags && !tags.trim()) {
+      formData.set("aiSuggestTags", "true");
+    }
 
     try {
       const response = await fetch("/api/documents", {
@@ -1743,6 +2196,15 @@ function DocumentsView({
               placeholder="comma-separated e.g. vendor, milestone"
               value={tags}
             />
+          </label>
+          <label className="doc-upload-ai-tags">
+            <input
+              checked={aiSuggestTags}
+              disabled={Boolean(tags.trim())}
+              onChange={(event) => setAiSuggestTags(event.target.checked)}
+              type="checkbox"
+            />
+            <span>Suggest tags with AI when tags are empty (demo heuristics, or OPENAI_API_KEY).</span>
           </label>
           <button className="primary-action doc-upload-submit" disabled={uploading} type="submit">
             <Upload size={16} aria-hidden="true" />
@@ -2065,14 +2527,21 @@ function AiView({
   onDraftLetter,
   projectId,
   snapshot,
-  tenantId
+  tenantId,
+  userId
 }: {
   onDraftLetter: () => void;
   projectId: string;
   snapshot: WorkspaceSnapshot;
   tenantId: string;
+  userId: string;
 }) {
-  const [output, setOutput] = useState<string | null>(null);
+  const [assistantOutput, setAssistantOutput] = useState<{ title: string; text: string } | null>(null);
+  const [chatInput, setChatInput] = useState("");
+  const [briefBusy, setBriefBusy] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [aiStatus, setAiStatus] = useState<{ mode: string; model: string; hint: string } | null>(null);
+
   const projectCommunications = useMemo(
     () =>
       snapshot.communications.filter(
@@ -2085,28 +2554,174 @@ function AiView({
     [projectId, snapshot.documents, tenantId]
   );
 
+  useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const response = await fetch("/api/ai/status");
+        const data = (await response.json()) as { mode?: string; model?: string; hint?: string };
+
+        if (!cancelled && response.ok && data.mode) {
+          setAiStatus({
+            mode: data.mode,
+            model: data.model ?? "",
+            hint: typeof data.hint === "string" ? data.hint : ""
+          });
+        }
+      } catch {
+        // ignore
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function fetchProjectBrief() {
+    if (!userId || !projectId || !tenantId) {
+      setAssistantOutput({
+        title: "Project brief",
+        text: "Select a business, project, and acting user before requesting a brief."
+      });
+      return;
+    }
+
+    setBriefBusy(true);
+
+    try {
+      const response = await fetch("/api/ai/project-brief", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenantId, projectId, userId })
+      });
+      const data = (await response.json()) as { brief?: string; error?: string; mode?: string };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Brief request failed.");
+      }
+
+      const modeLine = data.mode === "openai" ? "Live model" : "Demo AI";
+      setAssistantOutput({
+        title: `Project brief (${modeLine})`,
+        text: data.brief ?? ""
+      });
+    } catch (caught) {
+      setAssistantOutput({
+        title: "Project brief",
+        text: caught instanceof Error ? caught.message : "Brief request failed."
+      });
+    } finally {
+      setBriefBusy(false);
+    }
+  }
+
+  async function sendChat() {
+    const trimmed = chatInput.trim();
+
+    if (!userId || !projectId || !tenantId) {
+      setAssistantOutput({
+        title: "Assistant",
+        text: "Select a business, project, and acting user before chatting."
+      });
+      return;
+    }
+
+    if (trimmed.length < 2) {
+      setAssistantOutput({ title: "Assistant", text: "Enter a question (at least two characters)." });
+      return;
+    }
+
+    setChatBusy(true);
+
+    try {
+      const response = await fetch("/api/ai/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenantId, projectId, userId, message: trimmed })
+      });
+      const data = (await response.json()) as { reply?: string; error?: string; mode?: string };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Chat request failed.");
+      }
+
+      const modeLine = data.mode === "openai" ? "Live model" : "Demo AI";
+      setAssistantOutput({
+        title: `Assistant (${modeLine})`,
+        text: data.reply ?? ""
+      });
+    } catch (caught) {
+      setAssistantOutput({
+        title: "Assistant",
+        text: caught instanceof Error ? caught.message : "Chat request failed."
+      });
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
   return (
     <div className="panel-stack">
       <div className="panel-heading">
         <Bot size={18} aria-hidden="true" />
         <h2>AI copilot workspace</h2>
       </div>
+
+      {aiStatus ? (
+        <div className={`ai-mode-pill${aiStatus.mode === "openai" ? " ai-mode-pill--live" : ""}`}>
+          <Sparkles size={16} aria-hidden="true" />
+          <span>
+            {aiStatus.mode === "openai" ? `Live model · ${aiStatus.model}` : "Demo AI (no API key)"}
+          </span>
+        </div>
+      ) : null}
+
+      <p className="ai-entra-note">
+        Microsoft Entra ID is optional here: copilot and drafts work offline or with{" "}
+        <code className="ai-code">OPENAI_API_KEY</code>. Use Entra later for sign-in and Outlook import.
+      </p>
+
       <div className="copilot-prompt">
         <Sparkles size={20} aria-hidden="true" />
-        <p>Draft a professional client update using the latest approved document, unresolved thread risks, and the next generated reference.</p>
+        <p>
+          Ask questions about this project&apos;s threads, documents, and approvals—or generate a structured brief.
+          Letter drafts from the composer can optionally be refined by your configured model.
+        </p>
       </div>
+
+      <label className="ai-chat-field">
+        <span>Ask the assistant</span>
+        <textarea
+          onChange={(event) => setChatInput(event.target.value)}
+          placeholder="e.g. What should we prioritize this week? Any blocked approvals?"
+          rows={3}
+          value={chatInput}
+        />
+      </label>
+
       <div className="ai-actions">
+        <button disabled={chatBusy || briefBusy} onClick={() => void sendChat()} type="button">
+          {chatBusy ? "Thinking" : "Send question"}
+        </button>
+        <button disabled={briefBusy || chatBusy} onClick={() => void fetchProjectBrief()} type="button">
+          {briefBusy ? "Generating" : "Project brief"}
+        </button>
         <button
           onClick={() => {
             const bullets = summarizeWorkspace(snapshot);
             const threadLines = projectCommunications
               .slice(0, 5)
               .map((item) => `• [${item.kind}] ${item.subject}${item.reference ? ` (${item.reference})` : ""}`);
-            setOutput([...bullets, "", "Recent threads:", ...threadLines].join("\n"));
+            setAssistantOutput({
+              title: "Quick pulse (client)",
+              text: [...bullets.map((b) => `• ${b}`), "", "Recent threads:", ...threadLines].join("\n")
+            });
           }}
           type="button"
         >
-          Summarize workspace
+          Quick pulse
         </button>
         <button onClick={onDraftLetter} type="button">
           Open letter composer
@@ -2126,22 +2741,28 @@ function AiView({
               ranked.length === 0
                 ? ["No document tags in this project yet."]
                 : ranked.map(([tag, count]) => `• ${tag} (${count} document${count === 1 ? "" : "s"})`);
-            setOutput(["Suggested taxonomy from repository tags:", ...lines].join("\n"));
+            setAssistantOutput({
+              title: "Tag taxonomy (client)",
+              text: ["Suggested taxonomy from repository tags:", ...lines].join("\n")
+            });
           }}
           type="button"
         >
           Classify from tags
         </button>
       </div>
-      {output ? (
+
+      {assistantOutput ? (
         <div className="ai-output" role="status">
-          {output}
+          <div className="ai-output-header">{assistantOutput.title}</div>
+          <pre className="ai-output-body">{assistantOutput.text}</pre>
         </div>
       ) : null}
+
       <div className="timeline">
         <div>
           <Clock3 size={16} aria-hidden="true" />
-          <span>RAG retrieval plan: project documents, communications, audit log, reference register.</span>
+          <span>Retrieval: project threads, documents, workflow tasks—scoped to tenant and acting user.</span>
         </div>
         <div>
           <ShieldCheck size={16} aria-hidden="true" />
