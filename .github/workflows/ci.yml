@@ -27,5 +27,8 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Lint web app
+        run: pnpm lint
+
       - name: Build web app
         run: pnpm build

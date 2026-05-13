@@ -11,6 +11,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   serverExternalPackages: ["@prisma/client"],
   transpilePackages: ["@nexusref/domain", "@nexusref/db"],
   async headers() {
