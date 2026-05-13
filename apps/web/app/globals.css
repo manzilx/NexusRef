@@ -1752,3 +1752,65 @@ a {
     grid-column: 2 / -1;
   }
 }
+
+.topbar-auth-stub {
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 12px;
+}
+
+.inbox-outlook-disabled {
+  background: var(--surface-strong);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 18px;
+  padding: 14px 16px;
+}
+
+.error-boundary-root {
+  align-items: center;
+  background: var(--surface-strong, #f4f4f5);
+  color: #18181b;
+  display: flex;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 24px;
+}
+
+.error-boundary-card {
+  background: #fff;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
+  max-width: 420px;
+  padding: 24px;
+}
+
+.error-boundary-card h1 {
+  font-size: 1.25rem;
+  margin: 0 0 8px;
+}
+
+.error-boundary-detail {
+  color: #52525b;
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 0 0 16px;
+}
+
+.error-boundary-retry {
+  background: #115e59;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  cursor: pointer;
+  font-weight: 600;
+  padding: 10px 16px;
+}
+
+.error-boundary-retry:hover {
+  filter: brightness(1.05);
+}

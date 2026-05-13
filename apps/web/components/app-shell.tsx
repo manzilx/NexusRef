@@ -37,6 +37,7 @@ import {
   Workflow,
   X
 } from "lucide-react";
+import Link from "next/link";
 import {
   useCallback,
   useEffect,
@@ -282,6 +283,12 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
   const searchInputRef = useRef<HTMLInputElement>(null);
   const notificationAnchorRef = useRef<HTMLDivElement>(null);
   const [searchShortcutHint, setSearchShortcutHint] = useState("⌘K");
+  const [authReadiness, setAuthReadiness] = useState<{
+    entraConfigured: boolean;
+    devInsecureAuth: boolean;
+    oauthUiAvailable: boolean;
+    microsoftGraphCapable: boolean;
+  } | null>(null);
 
   const refreshWorkspace = useCallback(async () => {
     const response = await fetch("/api/workspace");
@@ -297,6 +304,23 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
   useEffect(() => {
     void refreshWorkspace();
   }, [refreshWorkspace]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void fetch("/api/health")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { auth?: { entraConfigured: boolean; devInsecureAuth: boolean; oauthUiAvailable: boolean; microsoftGraphCapable: boolean } } | null) => {
+        if (!cancelled && data?.auth) {
+          setAuthReadiness(data.auth);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (query === "") {
@@ -425,7 +449,12 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
   const activeTenant = snapshot.tenants.find((tenant) => tenant.id === tenantId) ?? snapshot.tenants[0];
   const activeUser = getUserById(snapshot, activeUserId) ?? tenantUsers[0];
   const activeProject = projects.find((project) => project.id === projectId) ?? projects[0];
-  const projectFolders = activeProject ? getVisibleFoldersForUser(snapshot, activeProject.id, activeUser?.id) : [];
+  const activeProjectId = activeProject?.id;
+  const projectFolders = useMemo(
+    () =>
+      activeProjectId ? getVisibleFoldersForUser(snapshot, activeProjectId, activeUser?.id) : [],
+    [activeProjectId, activeUser?.id, snapshot]
+  );
   const writableDocumentFolders = useMemo(
     () =>
       projectFolders.filter((folder) =>
@@ -879,10 +908,23 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
                 </div>
               ) : null}
             </div>
-            <a className="secondary-action" href="/api/auth/signin/microsoft-entra-id">
-              <LogIn size={17} aria-hidden="true" />
-              Microsoft Login
-            </a>
+            {authReadiness?.oauthUiAvailable ? (
+              authReadiness.entraConfigured ? (
+                <Link className="secondary-action" href="/api/auth/signin/microsoft-entra-id" prefetch={false}>
+                  <LogIn size={17} aria-hidden="true" />
+                  Microsoft Login
+                </Link>
+              ) : (
+                <Link className="secondary-action" href="/api/auth/signin/dev-insecure" prefetch={false}>
+                  <LogIn size={17} aria-hidden="true" />
+                  Dev sign-in
+                </Link>
+              )
+            ) : (
+              <span className="topbar-auth-stub" title="Add AZURE_AD_CLIENT_ID and AZURE_AD_CLIENT_SECRET, or set AUTH_DEV_INSECURE=true for local dev.">
+                SSO when Entra is ready
+              </span>
+            )}
             <button className="primary-action" onClick={() => setIsComposerOpen(true)} type="button">
               <Send size={17} aria-hidden="true" />
               Compose
@@ -964,6 +1006,7 @@ export function AppShell({ initialSnapshot }: { initialSnapshot: WorkspaceSnapsh
               <InboxView
                 communications={communications}
                 folders={projectFolders}
+                microsoftGraphConfigured={authReadiness?.microsoftGraphCapable ?? false}
                 onInboxDirty={() => void refreshWorkspaceAndAudit()}
                 onThreadSearch={(item) => {
                   setQuery(item.subject.trim() || item.reference || "");
@@ -1249,6 +1292,7 @@ function ComposerPanel({
 function InboxView({
   communications,
   folders,
+  microsoftGraphConfigured,
   onInboxDirty,
   onThreadSearch,
   projectId,
@@ -1259,6 +1303,7 @@ function InboxView({
 }: {
   communications: ReturnType<typeof getCommunicationsForProject>;
   folders: ReturnType<typeof getFoldersForProject>;
+  microsoftGraphConfigured: boolean;
   onInboxDirty: () => void;
   onThreadSearch: (item: Communication) => void;
   projectId: string;
@@ -1576,73 +1621,84 @@ function InboxView({
           </button>
           {formError ? <p className="composer-error">{formError}</p> : null}
         </form>
-        <div className="inbox-outlook-import">
-          <button
-            className="secondary-action"
-            disabled={outlookImporting || submitting || outlookSending}
-            onClick={() => void importFromOutlook()}
-            type="button"
-          >
-            <Download size={17} aria-hidden="true" />
-            {outlookImporting ? "Importing…" : "Import from Outlook"}
-          </button>
-          <p className="muted-inline">
-            Requires Microsoft Login (same session) with Mail.Read. Threads use the folder selected above.
-          </p>
-          {outlookResult ? (
-            <p className={outlookResult.kind === "err" ? "composer-error" : "muted-inline"} role={outlookResult.kind === "ok" ? "status" : undefined}>
-              {outlookResult.message}
+        {microsoftGraphConfigured ? (
+          <>
+            <div className="inbox-outlook-import">
+              <button
+                className="secondary-action"
+                disabled={outlookImporting || submitting || outlookSending}
+                onClick={() => void importFromOutlook()}
+                type="button"
+              >
+                <Download size={17} aria-hidden="true" />
+                {outlookImporting ? "Importing…" : "Import from Outlook"}
+              </button>
+              <p className="muted-inline">
+                Requires Microsoft Login (same session) with Mail.Read. Threads use the folder selected above.
+              </p>
+              {outlookResult ? (
+                <p className={outlookResult.kind === "err" ? "composer-error" : "muted-inline"} role={outlookResult.kind === "ok" ? "status" : undefined}>
+                  {outlookResult.message}
+                </p>
+              ) : null}
+            </div>
+            <form className="inbox-outlook-send" onSubmit={(event) => void sendViaOutlook(event)}>
+              <div className="inbox-new-thread-heading">
+                <Send size={17} aria-hidden="true" />
+                <span>Send to Outlook / Microsoft 365 · export to this folder</span>
+              </div>
+              <p className="muted-inline">
+                Sends through your signed-in mailbox (delegated Mail.Send). Recipients appear in Outlook; NexusRef saves the same thread in the folder chosen above—no separate forwarding rule needed.
+              </p>
+              <label className="inbox-new-thread-field">
+                To (email addresses)
+                <input
+                  onChange={(event) => setSendTo(event.target.value)}
+                  placeholder="colleague@outlook.com, vendor@fabrikam.com"
+                  required
+                  value={sendTo}
+                />
+              </label>
+              <label className="inbox-new-thread-field">
+                Cc (optional)
+                <input onChange={(event) => setSendCc(event.target.value)} placeholder="cc@company.com" value={sendCc} />
+              </label>
+              <label className="inbox-new-thread-field">
+                Subject
+                <input
+                  minLength={2}
+                  onChange={(event) => setSendSubject(event.target.value)}
+                  required
+                  value={sendSubject}
+                />
+              </label>
+              <label className="inbox-new-thread-field">
+                Message body
+                <textarea
+                  onChange={(event) => setSendBody(event.target.value)}
+                  required
+                  rows={6}
+                  value={sendBody}
+                />
+              </label>
+              <button className="primary-action inbox-new-thread-submit" disabled={outlookSending || outlookImporting || submitting} type="submit">
+                {outlookSending ? "Sending…" : "Send & export to folder"}
+              </button>
+              {sendResult ? (
+                <p className={sendResult.kind === "err" ? "composer-error" : "muted-inline"} role={sendResult.kind === "ok" ? "status" : undefined}>
+                  {sendResult.message}
+                </p>
+              ) : null}
+            </form>
+          </>
+        ) : (
+          <div className="inbox-outlook-disabled">
+            <p className="muted-inline">
+              <strong>Outlook send & import</strong> need Microsoft Entra app credentials (<code className="ai-code">AZURE_AD_CLIENT_ID</code> /{" "}
+              <code className="ai-code">AZURE_AD_CLIENT_SECRET</code>) and Microsoft Login. Core inbox, documents, workflows, and AI run without SSO.
             </p>
-          ) : null}
-        </div>
-        <form className="inbox-outlook-send" onSubmit={(event) => void sendViaOutlook(event)}>
-          <div className="inbox-new-thread-heading">
-            <Send size={17} aria-hidden="true" />
-            <span>Send to Outlook / Microsoft 365 · export to this folder</span>
           </div>
-          <p className="muted-inline">
-            Sends through your signed-in mailbox (delegated Mail.Send). Recipients appear in Outlook; NexusRef saves the same thread in the folder chosen above—no separate forwarding rule needed.
-          </p>
-          <label className="inbox-new-thread-field">
-            To (email addresses)
-            <input
-              onChange={(event) => setSendTo(event.target.value)}
-              placeholder="colleague@outlook.com, vendor@fabrikam.com"
-              required
-              value={sendTo}
-            />
-          </label>
-          <label className="inbox-new-thread-field">
-            Cc (optional)
-            <input onChange={(event) => setSendCc(event.target.value)} placeholder="cc@company.com" value={sendCc} />
-          </label>
-          <label className="inbox-new-thread-field">
-            Subject
-            <input
-              minLength={2}
-              onChange={(event) => setSendSubject(event.target.value)}
-              required
-              value={sendSubject}
-            />
-          </label>
-          <label className="inbox-new-thread-field">
-            Message body
-            <textarea
-              onChange={(event) => setSendBody(event.target.value)}
-              required
-              rows={6}
-              value={sendBody}
-            />
-          </label>
-          <button className="primary-action inbox-new-thread-submit" disabled={outlookSending || outlookImporting || submitting} type="submit">
-            {outlookSending ? "Sending…" : "Send & export to folder"}
-          </button>
-          {sendResult ? (
-            <p className={sendResult.kind === "err" ? "composer-error" : "muted-inline"} role={sendResult.kind === "ok" ? "status" : undefined}>
-              {sendResult.message}
-            </p>
-          ) : null}
-        </form>
+        )}
         </>
       ) : (
         <div className="doc-upload-empty">

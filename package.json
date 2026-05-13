@@ -7,6 +7,7 @@
     "dev": "pnpm --filter @nexusref/web dev",
     "build": "pnpm --filter @nexusref/web build",
     "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm --filter @nexusref/web lint",
     "db:generate": "pnpm --filter @nexusref/db exec prisma generate",
     "db:push": "dotenv -e .env -- pnpm --filter @nexusref/db exec prisma db push",
     "db:migrate": "dotenv -e .env -- pnpm --filter @nexusref/db exec prisma migrate dev",
