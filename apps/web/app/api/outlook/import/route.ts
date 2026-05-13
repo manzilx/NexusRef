@@ -1,81 +1,24 @@
 import { resolveActingUserId } from "@/lib/session";
 import { createWorkspaceCommunicationWithAudit } from "@/lib/create-communication";
 import { getMicrosoftGraphAccessToken } from "@/lib/microsoft-session";
+import {
+  OUTLOOK_MESSAGE_SELECT_FIELDS,
+  outlookParticipantsFromMessage,
+  outlookPreviewFromMessage,
+  outlookSubjectFromMessage,
+  type GraphMessage
+} from "@/lib/outlook-graph-message";
+import {
+  isDatabaseConfigured,
+  isOutlookMessageAlreadyImported,
+  recordOutlookImportedGraphMessage
+} from "@nexusref/db";
 import { isCreateCommunicationRequest, type CreateCommunicationRequest } from "@nexusref/domain";
-
-type GraphRecipient = { emailAddress?: { name?: string; address?: string } };
-
-type GraphMessage = {
-  id: string;
-  subject?: string | null;
-  bodyPreview?: string | null;
-  from?: GraphRecipient;
-  toRecipients?: GraphRecipient[];
-  ccRecipients?: GraphRecipient[];
-  internetMessageId?: string | null;
-  receivedDateTime?: string | null;
-};
 
 type GraphListResponse = {
   value?: GraphMessage[];
   error?: { message?: string };
 };
-
-function formatRecipient(recipient: GraphRecipient | undefined): string {
-  const addr = recipient?.emailAddress?.address?.trim();
-  const name = recipient?.emailAddress?.name?.trim();
-
-  if (name && addr) {
-    return `${name} <${addr}>`;
-  }
-
-  return addr || name || "";
-}
-
-function participantsFromMessage(message: GraphMessage): string[] {
-  const from = formatRecipient(message.from);
-  const direct = (message.toRecipients ?? []).map(formatRecipient).filter(Boolean);
-  const cc = (message.ccRecipients ?? [])
-    .map((recipient) => {
-      const line = formatRecipient(recipient);
-
-      return line ? `Cc: ${line}` : "";
-    })
-    .filter(Boolean);
-  const base: string[] = [];
-
-  if (from) {
-    base.push(`From: ${from}`);
-  }
-
-  base.push(...direct, ...cc);
-
-  if (base.length === 0) {
-    return ["Outlook mailbox"];
-  }
-
-  return base;
-}
-
-function previewFromMessage(message: GraphMessage): string {
-  const raw = message.bodyPreview?.trim();
-
-  if (raw && raw.length > 0) {
-    return raw.length > 2000 ? `${raw.slice(0, 1997)}…` : raw;
-  }
-
-  return "Imported from Outlook.";
-}
-
-function subjectFromMessage(message: GraphMessage): string {
-  const raw = message.subject?.trim();
-
-  if (raw && raw.length >= 2) {
-    return raw;
-  }
-
-  return "(no subject)";
-}
 
 function parseTop(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
@@ -127,13 +70,12 @@ export async function POST(request: Request) {
     );
   }
 
+  const graphUsesDedupe = isDatabaseConfigured();
+
   const graphUrl = new URL("https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages");
   graphUrl.searchParams.set("$top", String(top));
   graphUrl.searchParams.set("$orderby", "receivedDateTime desc");
-  graphUrl.searchParams.set(
-    "$select",
-    "id,subject,bodyPreview,from,toRecipients,ccRecipients,receivedDateTime,internetMessageId"
-  );
+  graphUrl.searchParams.set("$select", OUTLOOK_MESSAGE_SELECT_FIELDS);
 
   const graphResponse = await fetch(graphUrl.toString(), {
     headers: {
@@ -155,15 +97,24 @@ export async function POST(request: Request) {
   const messages = Array.isArray(graphPayload?.value) ? graphPayload!.value! : [];
   const created: { id: string; reference?: string; subject: string }[] = [];
   const failures: { id: string; error: string }[] = [];
+  let skippedDedupe = 0;
 
   for (const message of messages) {
     if (!message || typeof message.id !== "string") {
       continue;
     }
 
-    const subject = subjectFromMessage(message);
-    const preview = previewFromMessage(message);
-    const participants = participantsFromMessage(message);
+    if (
+      graphUsesDedupe &&
+      (await isOutlookMessageAlreadyImported(tenantId, message.id, message.internetMessageId))
+    ) {
+      skippedDedupe++;
+      continue;
+    }
+
+    const subject = outlookSubjectFromMessage(message);
+    const preview = outlookPreviewFromMessage(message);
+    const participants = outlookParticipantsFromMessage(message);
 
     const body: CreateCommunicationRequest = {
       tenantId,
@@ -185,13 +136,22 @@ export async function POST(request: Request) {
     const result = await createWorkspaceCommunicationWithAudit(body, {
       outlookMessageId: message.id,
       outlookInternetMessageId: message.internetMessageId ?? null,
-      outlookReceivedDateTime: message.receivedDateTime ?? null,
+      outlookReceivedDateTime: message.receivedDateTime ?? message.sentDateTime ?? null,
       importSource: "outlook"
     });
 
     if (!result.ok) {
       failures.push({ id: message.id, error: result.error });
       continue;
+    }
+
+    if (graphUsesDedupe) {
+      await recordOutlookImportedGraphMessage({
+        tenantId,
+        graphMessageId: message.id,
+        internetMessageId: message.internetMessageId ?? null,
+        communicationId: result.communication.id
+      });
     }
 
     created.push({
@@ -203,7 +163,8 @@ export async function POST(request: Request) {
 
   return Response.json({
     imported: created.length,
-    skipped: failures.length,
+    skippedDuplicates: skippedDedupe,
+    skippedFailures: failures.length,
     communications: created,
     failures: failures.length > 0 ? failures : undefined
   });

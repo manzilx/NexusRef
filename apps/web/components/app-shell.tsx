@@ -26,6 +26,7 @@ import {
   PanelLeft,
   Pencil,
   Plus,
+  RefreshCw,
   ScrollText,
   Search,
   Send,
@@ -1330,6 +1331,9 @@ function InboxView({
   const [sendBody, setSendBody] = useState("");
   const [outlookSending, setOutlookSending] = useState(false);
   const [sendResult, setSendResult] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
+  const [deltaMailboxFolder, setDeltaMailboxFolder] = useState<"inbox" | "sentitems">("inbox");
+  const [deltaSyncing, setDeltaSyncing] = useState(false);
+  const [deltaSyncResult, setDeltaSyncResult] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
   const emptyThreadsMessage = workspaceQuery.trim()
     ? "No threads match your search. Clear the search box or try another department."
     : "No inbox threads in this project for your current view. Create one above when you have write access.";
@@ -1419,7 +1423,12 @@ function InboxView({
           top: 10
         })
       });
-      const data = (await response.json()) as { error?: string; imported?: number; skipped?: number };
+      const data = (await response.json()) as {
+        error?: string;
+        imported?: number;
+        skippedDuplicates?: number;
+        skippedFailures?: number;
+      };
 
       if (!response.ok) {
         throw new Error(data.error ?? "Outlook import failed.");
@@ -1427,10 +1436,14 @@ function InboxView({
 
       onInboxDirty();
 
-      const parts = [`Imported ${data.imported ?? 0} inbox message(s).`];
+      const parts = [`Imported ${data.imported ?? 0} recent inbox message(s).`];
 
-      if (data.skipped && data.skipped > 0) {
-        parts.push(`${data.skipped} skipped.`);
+      if ((data.skippedDuplicates ?? 0) > 0) {
+        parts.push(`${data.skippedDuplicates} already in this workspace (deduped).`);
+      }
+
+      if ((data.skippedFailures ?? 0) > 0) {
+        parts.push(`${data.skippedFailures} could not import.`);
       }
 
       setOutlookResult({ kind: "ok", message: parts.join(" ") });
@@ -1441,6 +1454,74 @@ function InboxView({
       });
     } finally {
       setOutlookImporting(false);
+    }
+  }
+
+  async function syncDeltaFromOutlook() {
+    if (!userId || !projectId || !tenantId || !folderId) {
+      setDeltaSyncResult({
+        kind: "err",
+        message: "Select a business, project, and folder with write access."
+      });
+      return;
+    }
+
+    setDeltaSyncing(true);
+    setDeltaSyncResult(null);
+
+    try {
+      const response = await fetch("/api/outlook/sync-delta", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          tenantId,
+          projectId,
+          folderId,
+          userId,
+          mailboxFolder: deltaMailboxFolder
+        })
+      });
+      const data = (await response.json()) as {
+        error?: string;
+        imported?: number;
+        skippedDuplicates?: number;
+        skippedFailures?: number;
+        pagesFetched?: number;
+      };
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Delta sync failed.");
+      }
+
+      onInboxDirty();
+
+      const mailboxLabel =
+        deltaMailboxFolder === "sentitems" ? "Sent Items" : "Inbox";
+
+      const chunks = [`Delta sync (${mailboxLabel}): imported ${data.imported ?? 0} new message(s).`];
+
+      if ((data.skippedDuplicates ?? 0) > 0) {
+        chunks.push(`${data.skippedDuplicates} already tracked.`);
+      }
+
+      if ((data.skippedFailures ?? 0) > 0) {
+        chunks.push(`${data.skippedFailures} skipped after errors.`);
+      }
+
+      if (typeof data.pagesFetched === "number") {
+        chunks.push(`Graph pages fetched: ${data.pagesFetched}.`);
+      }
+
+      setDeltaSyncResult({ kind: "ok", message: chunks.join(" ") });
+    } catch (caught) {
+      setDeltaSyncResult({
+        kind: "err",
+        message: caught instanceof Error ? caught.message : "Delta sync failed."
+      });
+    } finally {
+      setDeltaSyncing(false);
     }
   }
 
@@ -1616,7 +1697,7 @@ function InboxView({
               value={participants}
             />
           </label>
-          <button className="primary-action inbox-new-thread-submit" disabled={submitting || outlookImporting || outlookSending} type="submit">
+          <button className="primary-action inbox-new-thread-submit" disabled={submitting || outlookImporting || outlookSending || deltaSyncing} type="submit">
             {submitting ? "Creating" : "Create thread"}
           </button>
           {formError ? <p className="composer-error">{formError}</p> : null}
@@ -1624,21 +1705,53 @@ function InboxView({
         {microsoftGraphConfigured ? (
           <>
             <div className="inbox-outlook-import">
-              <button
-                className="secondary-action"
-                disabled={outlookImporting || submitting || outlookSending}
-                onClick={() => void importFromOutlook()}
-                type="button"
-              >
-                <Download size={17} aria-hidden="true" />
-                {outlookImporting ? "Importing…" : "Import from Outlook"}
-              </button>
+              <div className="inbox-outlook-import-rows">
+                <button
+                  className="secondary-action"
+                  disabled={outlookImporting || submitting || outlookSending || deltaSyncing}
+                  onClick={() => void importFromOutlook()}
+                  type="button"
+                >
+                  <Download size={17} aria-hidden="true" />
+                  {outlookImporting ? "Importing…" : "Import latest inbox"}
+                </button>
+                <div className="inbox-outlook-delta">
+                  <label className="inbox-outlook-delta-field">
+                    <span>Incremental sync mailbox</span>
+                    <select
+                      className="inbox-outlook-delta-select"
+                      onChange={(event) =>
+                        setDeltaMailboxFolder(event.target.value as "inbox" | "sentitems")
+                      }
+                      value={deltaMailboxFolder}
+                    >
+                      <option value="inbox">Inbox (new arrivals)</option>
+                      <option value="sentitems">Sent Items</option>
+                    </select>
+                  </label>
+                  <button
+                    className="secondary-action"
+                    disabled={deltaSyncing || outlookImporting || submitting || outlookSending}
+                    onClick={() => void syncDeltaFromOutlook()}
+                    type="button"
+                  >
+                    <RefreshCw size={17} aria-hidden="true" />
+                    {deltaSyncing ? "Syncing…" : "Delta sync (auto-dedupe)"}
+                  </button>
+                </div>
+              </div>
               <p className="muted-inline">
-                Requires Microsoft Login (same session) with Mail.Read. Threads use the folder selected above.
+                <strong>Snapshot import:</strong> last few inbox rows.{" "}
+                <strong>Delta sync:</strong> uses Microsoft Graph change tracking plus NexusRef dedupe in Postgres — run again anytime (VP/CEO sent mail → pick Sent Items). Requires Postgres and Microsoft Login + Mail.Read.
               </p>
               {outlookResult ? (
                 <p className={outlookResult.kind === "err" ? "composer-error" : "muted-inline"} role={outlookResult.kind === "ok" ? "status" : undefined}>
                   {outlookResult.message}
+                </p>
+              ) : null}
+              {deltaSyncResult ? (
+                <p className={deltaSyncResult.kind === "err" ? "composer-error" : "muted-inline"} role={deltaSyncResult.kind === "ok" ? "status" : undefined}>
+                  {deltaSyncResult.message}
                 </p>
               ) : null}
             </div>
@@ -1681,7 +1794,7 @@ function InboxView({
                   value={sendBody}
                 />
               </label>
-              <button className="primary-action inbox-new-thread-submit" disabled={outlookSending || outlookImporting || submitting} type="submit">
+              <button className="primary-action inbox-new-thread-submit" disabled={outlookSending || outlookImporting || submitting || deltaSyncing} type="submit">
                 {outlookSending ? "Sending…" : "Send & export to folder"}
               </button>
               {sendResult ? (

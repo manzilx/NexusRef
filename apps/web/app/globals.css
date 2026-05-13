@@ -835,6 +835,41 @@ a {
   justify-self: start;
 }
 
+.inbox-outlook-import-rows {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.inbox-outlook-delta {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.inbox-outlook-delta-field {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.inbox-outlook-delta-field span {
+  color: var(--muted);
+}
+
+.inbox-outlook-delta-select {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 200px;
+  padding: 8px 10px;
+}
+
 .inbox-outlook-send {
   background: var(--surface);
   border: 1px solid var(--line);
